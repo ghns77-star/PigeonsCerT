@@ -100,6 +100,23 @@ export function daysUntil(dateStr, today = new Date()) {
   return Math.round((d - t0) / 86400000);
 }
 
+/** يضيف مدة (يوم/أسبوع/شهر) إلى تاريخ YYYY-MM-DD؛ يرجع null عند خطأ. */
+export function addDurationToDate(dateStr, amount, unit) {
+  const d = parseISO(dateStr);
+  const n = Number(amount);
+  if (!d || !Number.isInteger(n)) return null;
+  if (unit === "يوم") d.setDate(d.getDate() + n);
+  else if (unit === "أسبوع") d.setDate(d.getDate() + n * 7);
+  else if (unit === "شهر") {
+    const total = d.getMonth() + n;
+    const year = d.getFullYear() + Math.floor(total / 12);
+    const month = ((total % 12) + 12) % 12;
+    const maxDay = new Date(year, month + 1, 0).getDate();
+    return toISO(new Date(year, month, Math.min(d.getDate(), maxDay)));
+  } else return null;
+  return toISO(d);
+}
+
 export function expectedHatchDate(eggDateStr) {
   const d = parseISO(eggDateStr);
   if (!d) return null;
@@ -215,10 +232,14 @@ export const CSV_COL_MAP = {
   "تاريخ الفقس": "hatch_date", hatch_date: "hatch_date",
   "الأب": "father_ring", father_ring: "father_ring",
   "الأم": "mother_ring", mother_ring: "mother_ring",
-  "جد الأب": "p_paternal_gfather", p_paternal_gfather: "p_paternal_gfather",
-  "جدة الأب": "p_paternal_gmother", p_paternal_gmother: "p_paternal_gmother",
-  "جد الأم": "m_maternal_gfather", m_maternal_gfather: "m_maternal_gfather",
-  "جدة الأم": "m_maternal_gmother", m_maternal_gmother: "m_maternal_gmother",
+  "جد الأب": "p_paternal_gfather", "جد الطير (من الأب)": "p_paternal_gfather",
+  p_paternal_gfather: "p_paternal_gfather",
+  "جدة الأب": "p_paternal_gmother", "جدة الطير (من الأب)": "p_paternal_gmother",
+  p_paternal_gmother: "p_paternal_gmother",
+  "جد الأم": "m_maternal_gfather", "جد الطير (من الأم)": "m_maternal_gfather",
+  m_maternal_gfather: "m_maternal_gfather",
+  "جدة الأم": "m_maternal_gmother", "جدة الطير (من الأم)": "m_maternal_gmother",
+  m_maternal_gmother: "m_maternal_gmother",
   "الملاحظات": "notes", notes: "notes",
   "رقم العش / القفص": "nest_box", "رقم العش": "nest_box", nest_box: "nest_box",
   "نتيجة السباق / الإنجازات": "race_results", "نتيجة السباق": "race_results",
@@ -288,3 +309,78 @@ export function csvRowsToPigeons(allRows) {
   });
   return { parsed, errors, fatal: null };
 }
+
+// ---------- العلاجات ----------
+export const TREAT_CSV_HEADER = [
+  "ID", "اسم العلاج / التطعيم / المكمل", "المستهدف (اللوفت / عش)",
+  "تاريخ البداية", "آخر يوم / الجرعة القادمة", "ملاحظات",
+];
+export const TREAT_CSV_KEYS = ["id", "title", "target", "given_date", "next_date", "notes"];
+
+const TREAT_CSV_MAP = {
+  "اسم العلاج / التطعيم / المكمل": "title", "اسم العلاج / التطعيم": "title",
+  "اسم العلاج": "title", "العلاج": "title", title: "title",
+  "المستهدف (اللوفت / عش)": "target", "المستهدف": "target", target: "target",
+  "تاريخ البداية": "given_date", "تاريخ الجرعة": "given_date",
+  "تاريخ إعطاء الجرعة": "given_date", given_date: "given_date",
+  "آخر يوم / الجرعة القادمة": "next_date", "تاريخ الجرعة القادمة": "next_date",
+  "التاريخ القادم": "next_date", "آخر يوم": "next_date", next_date: "next_date",
+  "ملاحظات": "notes", notes: "notes",
+  ID: null, id: null,
+};
+
+// ---------- مقترح اقران ----------
+export const PAIR_CSV_HEADER = [
+  "ID", "رقم حجل الذكر", "رقم حجل الأنثى", "التاريخ المستهدف", "ملاحظات",
+];
+export const PAIR_CSV_KEYS = ["id", "male_ring", "female_ring", "target_date", "notes"];
+
+const PAIR_CSV_MAP = {
+  "رقم حجل الذكر": "male_ring", male_ring: "male_ring",
+  "رقم حجل الأنثى": "female_ring", female_ring: "female_ring",
+  "التاريخ المستهدف": "target_date", target_date: "target_date",
+  "ملاحظات": "notes", notes: "notes",
+  ID: null, id: null,
+};
+
+function simpleCsvImport(allRows, map, fields, required, dateKeys, fatalMsg, skipMsg) {
+  if (!allRows.length) return { parsed: [], errors: [], fatal: "الملف فارغ." };
+  const header = allRows[0].map((h) => h.replace(/^\uFEFF/, "").trim());
+  const mapped = header.map((h) => map[h]);
+  if (!required.every((r) => mapped.includes(r))) {
+    return { parsed: [], errors: [], fatal: fatalMsg };
+  }
+  const parsed = [], errors = [];
+  allRows.slice(1).forEach((row, i) => {
+    const line = i + 2;
+    if (!row.some((c) => String(c).trim())) return;
+    const item = Object.fromEntries(fields.map((k) => [k, ""]));
+    header.forEach((h, ci) => {
+      const f = map[h];
+      if (f && ci < row.length) item[f] = cleanText(normalizeDigits(row[ci])) || "";
+    });
+    if (!required.every((r) => item[r])) {
+      errors.push(`صف ${line}: ${skipMsg} — تم تخطيه`);
+      return;
+    }
+    if (dateKeys.some((k) => item[k] && !validateDate(item[k]))) {
+      errors.push(`صف ${line}: صيغة تاريخ غير صحيحة — تم تخطيه`);
+      return;
+    }
+    dateKeys.forEach((k) => { item[k] = normalizeDate(item[k]); });
+    parsed.push(item);
+  });
+  return { parsed, errors, fatal: null };
+}
+
+export const csvRowsToTreatments = (rows) => simpleCsvImport(
+  rows, TREAT_CSV_MAP, ["title", "target", "given_date", "next_date", "notes"],
+  ["title", "given_date"], ["given_date", "next_date"],
+  "يجب أن يحتوي ملف CSV على عمود 'اسم العلاج' وعمود 'تاريخ البداية / الجرعة'.",
+  "ينقصه اسم العلاج أو تاريخ البداية");
+
+export const csvRowsToPairings = (rows) => simpleCsvImport(
+  rows, PAIR_CSV_MAP, ["male_ring", "female_ring", "target_date", "notes"],
+  ["male_ring", "female_ring"], ["target_date"],
+  "يجب أن يحتوي ملف CSV على عمود 'رقم حجل الذكر' وعمود 'رقم حجل الأنثى'.",
+  "ينقصه رقم حجل الذكر أو الأنثى");

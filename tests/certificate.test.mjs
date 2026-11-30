@@ -9,4 +9,6 @@ assert.ok(c.includes("base64,CCCC") && !c.includes("AAAA"));
 assert.ok(a.includes("1-2026"));                 // رقم الحجل-سنة الفقس
 assert.ok(a.includes("#F58AA5"));                // لون الأب من سنة حجله 2027
 assert.ok(b.includes("&lt;b&gt;"));              // تهريب HTML
+assert.ok(a.includes("جد الطير (من الأب)") && a.includes("جدة الطير (من الأم)"));
+assert.ok(!a.includes(">جد الأب<"));
 console.log("certificate tests passed");

@@ -57,4 +57,48 @@ assert.equal(r.errors.length, 2);
 assert.ok(U.csvRowsToPigeons([["x", "y"]]).fatal);
 assert.ok(U.csvRowsToPigeons([]).fatal);
 
+// احتساب مدة العلاج
+assert.equal(U.addDurationToDate("2026-11-08", 5, "يوم"), "2026-11-13");
+assert.equal(U.addDurationToDate("2026-11-08", 2, "أسبوع"), "2026-11-22");
+assert.equal(U.addDurationToDate("2026-01-31", 1, "شهر"), "2026-02-28");   // لا يتجاوز آخر الشهر
+assert.equal(U.addDurationToDate("2028-01-31", 1, "شهر"), "2028-02-29");   // سنة كبيسة
+assert.equal(U.addDurationToDate("2026-11-30", 3, "شهر"), "2027-02-28");   // عبور السنة
+assert.equal(U.addDurationToDate("2026-12-15", 12, "شهر"), "2027-12-15");
+assert.equal(U.addDurationToDate("bad", 1, "يوم"), null);
+assert.equal(U.addDurationToDate("2026-01-01", 1, "سنة"), null);
+
+// استيراد العلاجات
+let tr = U.csvRowsToTreatments(U.parseCsv(
+  "اسم العلاج / التطعيم / المكمل,تاريخ البداية,آخر يوم / الجرعة القادمة,المستهدف\n" +
+  "فيتامين,٢٠٢٦-١١-٠١,2026-11-10,كل اللوفت\n" +
+  ",2026-11-01,,\n" +                 // بلا عنوان
+  "س,2026-02-30,,\n"));               // تاريخ خاطئ
+assert.equal(tr.fatal, null);
+assert.equal(tr.parsed.length, 1);
+assert.equal(tr.parsed[0].given_date, "2026-11-01");
+assert.equal(tr.parsed[0].target, "كل اللوفت");
+assert.equal(tr.errors.length, 2);
+assert.ok(U.csvRowsToTreatments(U.parseCsv("a,b\n1,2")).fatal);
+// رؤوس التصدير تُستورد مرة أخرى كما هي
+const trRound = U.csvRowsToTreatments(U.parseCsv(U.toCsv([U.TREAT_CSV_HEADER, [1, "ت", "ع", "2026-01-01", "", "ن"]])));
+assert.equal(trRound.parsed[0].title, "ت");
+
+// استيراد مقترحات الاقتران
+let pr = U.csvRowsToPairings(U.parseCsv(
+  "رقم حجل الذكر,رقم حجل الأنثى,التاريخ المستهدف,ملاحظات\n" +
+  "١١,22,2026-12-01,جيد\n" +
+  "33,,,\n" +                          // ينقص الأنثى
+  "44,55,بلا,\n"));                    // تاريخ خاطئ
+assert.equal(pr.parsed.length, 1);
+assert.equal(pr.parsed[0].male_ring, "11");
+assert.equal(pr.errors.length, 2);
+assert.ok(U.csvRowsToPairings(U.parseCsv("x,y\n1,2")).fatal);
+const prRound = U.csvRowsToPairings(U.parseCsv(U.toCsv([U.PAIR_CSV_HEADER, [1, "7", "8", "", ""]])));
+assert.equal(prRound.parsed.length, 1);
+
+// استيراد الطيور بمسميات الأجداد الجديدة
+const pg = U.csvRowsToPigeons(U.parseCsv("رقم الحجل,جد الطير (من الأب),جدة الطير (من الأم)\n1,A,B"));
+assert.equal(pg.parsed[0].p_paternal_gfather, "A");
+assert.equal(pg.parsed[0].m_maternal_gmother, "B");
+
 console.log("utils tests passed");

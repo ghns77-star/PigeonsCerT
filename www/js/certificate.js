@@ -1,4 +1,4 @@
-// شهادات النسب: بناء HTML لكل فرخ ثم تحويلها إلى PDF (صفحة لكل فرخ).
+// شهادات النسب: بناء HTML لكل طير ثم تحويلها إلى PDF (صفحة لكل طير).
 import * as U from "./utils.js";
 
 const esc = U.escapeHtml;
@@ -19,7 +19,7 @@ export function ancestorRingHtml(ringValue, fallback = "---") {
   return `<bdi>${esc(ring)}</bdi>`;
 }
 
-/** photoUri: data URI لصورة هذا الفرخ فقط، أو null. */
+/** photoUri: data URI لصورة هذا الطير فقط، أو null. */
 export function certificateInnerHtml(p, photoUri) {
   const ringDisplay = U.formatRingDisplay(p.ring_number, p.hatch_date) || "بدون حجل";
   const ringHex = U.ringColorHex(p.ring_color || "");
@@ -38,10 +38,10 @@ export function certificateInnerHtml(p, photoUri) {
 <div class="subtitle">${subtitle}</div>
 <div class="grid">
   <div>
-    <div class="box gfather"><div class="box-title">جد الأب</div><div>${ancestorRingHtml(p.p_paternal_gfather)}</div></div><br>
-    <div class="box gfather"><div class="box-title">جدة الأب</div><div>${ancestorRingHtml(p.p_paternal_gmother)}</div></div><br>
-    <div class="box gfather" style="background:#e8f5e9"><div class="box-title">جد الأم</div><div>${ancestorRingHtml(p.m_maternal_gfather)}</div></div><br>
-    <div class="box gfather" style="background:#e8f5e9"><div class="box-title">جدة الأم</div><div>${ancestorRingHtml(p.m_maternal_gmother)}</div></div>
+    <div class="box gfather"><div class="box-title">جد الطير (من الأب)</div><div>${ancestorRingHtml(p.p_paternal_gfather)}</div></div><br>
+    <div class="box gfather"><div class="box-title">جدة الطير (من الأب)</div><div>${ancestorRingHtml(p.p_paternal_gmother)}</div></div><br>
+    <div class="box gfather" style="background:#e8f5e9"><div class="box-title">جد الطير (من الأم)</div><div>${ancestorRingHtml(p.m_maternal_gfather)}</div></div><br>
+    <div class="box gfather" style="background:#e8f5e9"><div class="box-title">جدة الطير (من الأم)</div><div>${ancestorRingHtml(p.m_maternal_gmother)}</div></div>
   </div>
   <div>
     <div class="box father" style="height:110px;display:flex;flex-direction:column;justify-content:center">
@@ -109,8 +109,8 @@ function loadImages(root) {
 }
 
 /**
- * items: [{ p: سجل الفرخ, photoUri: data URI | null }]
- * يرجع {base64, count}. كل فرخ في صفحته الخاصة بصورته فقط.
+ * items: [{ p: سجل الطير, photoUri: data URI | null }]
+ * يرجع {base64, count}. كل طير في صفحته الخاصة بصورته فقط.
  */
 export async function buildCertificatesPdf(items, onProgress) {
   const { jsPDF } = window.jspdf || {};

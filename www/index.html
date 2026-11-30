@@ -14,7 +14,7 @@
   </header>
 
   <main>
-    <!-- ======== سجل الفروخ ======== -->
+    <!-- ======== سجل الطيور ======== -->
     <section id="tab-pigeons">
       <div class="toolbar">
         <div class="row">
@@ -39,7 +39,32 @@
 
     <!-- ======== العلاجات ======== -->
     <section id="tab-treatments" hidden>
+      <div class="toolbar">
+        <div class="row">
+          <input id="treatSearch" type="search" placeholder="🔍 بحث في العلاجات والمكملات" autocomplete="off">
+          <button id="treatClear" class="btn small">إلغاء</button>
+        </div>
+        <div class="row">
+          <button id="treatExport" class="btn small" style="background:#795548;color:#fff">📤 تصدير CSV</button>
+          <button id="treatImport" class="btn small" style="background:#3f51b5;color:#fff">📥 استيراد CSV</button>
+        </div>
+      </div>
       <div id="treatList" class="list"></div>
+    </section>
+
+    <!-- ======== مقترح اقران ======== -->
+    <section id="tab-pairings" hidden>
+      <div class="toolbar">
+        <div class="row">
+          <input id="pairSearch" type="search" placeholder="🔍 بحث في المقترحات" autocomplete="off">
+          <button id="pairClear" class="btn small">إلغاء</button>
+        </div>
+        <div class="row">
+          <button id="pairExport" class="btn small" style="background:#795548;color:#fff">📤 تصدير CSV</button>
+          <button id="pairImport" class="btn small" style="background:#3f51b5;color:#fff">📥 استيراد CSV</button>
+        </div>
+      </div>
+      <div id="pairList" class="list"></div>
     </section>
   </main>
 
@@ -55,8 +80,9 @@
   </div>
 
   <nav class="tabbar">
-    <button data-tab="pigeons" class="active">🐦 سجل الفروخ</button>
-    <button data-tab="treatments">💉 العلاجات</button>
+    <button data-tab="pigeons" class="active">🐦 سجل الطيور</button>
+    <button data-tab="treatments">💉 علاج ومكملات</button>
+    <button data-tab="pairings">🤝 مقترح اقران</button>
   </nav>
 
   <div id="sheetRoot"></div>
