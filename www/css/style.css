@@ -127,8 +127,8 @@ textarea { width: 100%; min-height: 70px; }
   background: var(--panel); border-top: 1px solid var(--border);
 }
 .tabbar button {
-  flex: 1; border: 0; background: transparent; color: var(--fg);
-  font: inherit; font-weight: 600;
+  flex: 1; padding: 0 2px; border: 0; background: transparent; color: var(--fg);
+  font: inherit; font-size: 13px; font-weight: 600;
 }
 .tabbar button.active { background: var(--accent); color: var(--accent-fg); }
 

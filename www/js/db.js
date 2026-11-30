@@ -1,8 +1,8 @@
 // طبقة التخزين: IndexedDB داخل التطبيق (تعمل بدون إنترنت).
-// المخازن: pigeons, treatments, photos (صورة كل فرخ مرتبطة بمعرّفه).
+// المخازن: pigeons, treatments, pairings, photos (صورة كل طير مرتبطة بمعرّفه).
 
 const DB_NAME = "pigeons_app";
-const VERSION = 1;
+const VERSION = 2; // 2: إضافة مخزن مقترحات الاقتران (البيانات القديمة تبقى كما هي)
 let dbPromise = null;
 
 function open() {
@@ -19,6 +19,9 @@ function open() {
         }
         if (!db.objectStoreNames.contains("photos")) {
           db.createObjectStore("photos", { keyPath: "id" });
+        }
+        if (!db.objectStoreNames.contains("pairings")) {
+          db.createObjectStore("pairings", { keyPath: "id", autoIncrement: true });
         }
       };
       r.onsuccess = () => resolve(r.result);
@@ -47,7 +50,7 @@ async function run(stores, mode, fn) {
   return result;
 }
 
-// ---------- الفروخ ----------
+// ---------- الطيور ----------
 export const getPigeons = () =>
   run("pigeons", "readonly", (t) => req(t.objectStore("pigeons").getAll()));
 
@@ -118,6 +121,42 @@ export const deleteTreatment = (id) =>
     t.objectStore("treatments").delete(id);
   });
 
+export const addTreatments = (list) =>
+  run("treatments", "readwrite", (t) => {
+    const s = t.objectStore("treatments");
+    list.forEach(({ id, ...rest }) => s.add(rest));
+    return list.length;
+  });
+
+// ---------- مقترح اقران ----------
+export const getPairings = () =>
+  run("pairings", "readonly", (t) => req(t.objectStore("pairings").getAll()));
+
+export const getPairing = (id) =>
+  run("pairings", "readonly", (t) => req(t.objectStore("pairings").get(id)));
+
+export const addPairing = (rec) =>
+  run("pairings", "readwrite", (t) => {
+    const { id, ...rest } = rec;
+    return req(t.objectStore("pairings").add(rest));
+  });
+
+export const addPairings = (list) =>
+  run("pairings", "readwrite", (t) => {
+    const s = t.objectStore("pairings");
+    list.forEach(({ id, ...rest }) => s.add(rest));
+    return list.length;
+  });
+
+export const updatePairing = (id, rec) =>
+  run("pairings", "readwrite", (t) =>
+    req(t.objectStore("pairings").put({ ...rec, id })));
+
+export const deletePairing = (id) =>
+  run("pairings", "readwrite", (t) => {
+    t.objectStore("pairings").delete(id);
+  });
+
 // ---------- نسخ احتياطي / استعادة ----------
 function blobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
@@ -129,12 +168,14 @@ function blobToDataUrl(blob) {
 }
 
 export async function exportAll() {
-  const [pigeons, treatments] = await Promise.all([getPigeons(), getTreatments()]);
+  const [pigeons, treatments, pairings] = await Promise.all([
+    getPigeons(), getTreatments(), getPairings(),
+  ]);
   const photoRows = await run("photos", "readonly", (t) =>
     req(t.objectStore("photos").getAll()));
   const photos = {};
   for (const r of photoRows) photos[r.id] = await blobToDataUrl(r.blob);
-  return { version: 1, exported_at: new Date().toISOString(), pigeons, treatments, photos };
+  return { version: 2, exported_at: new Date().toISOString(), pigeons, treatments, pairings, photos };
 }
 
 export async function replaceAll(data) {
@@ -143,16 +184,18 @@ export async function replaceAll(data) {
     const blob = await (await fetch(url)).blob();
     photoBlobs.push({ id: Number(id), blob });
   }
-  await run(["pigeons", "treatments", "photos"], "readwrite", (t) => {
+  await run(["pigeons", "treatments", "photos", "pairings"], "readwrite", (t) => {
     const ps = t.objectStore("pigeons"), ts = t.objectStore("treatments"),
-      fs = t.objectStore("photos");
-    ps.clear(); ts.clear(); fs.clear();
+      fs = t.objectStore("photos"), rs = t.objectStore("pairings");
+    ps.clear(); ts.clear(); fs.clear(); rs.clear();
     (data.pigeons || []).forEach((p) => ps.put(p));
     (data.treatments || []).forEach((x) => ts.put(x));
+    (data.pairings || []).forEach((x) => rs.put(x));
     photoBlobs.forEach((p) => fs.put(p));
   });
   return {
     pigeons: (data.pigeons || []).length,
     treatments: (data.treatments || []).length,
+    pairings: (data.pairings || []).length,
   };
 }
