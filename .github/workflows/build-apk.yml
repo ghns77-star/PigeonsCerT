@@ -26,13 +26,14 @@ jobs:
       - name: Add Android platform
         run: npx cap add android
 
-      - name: Generate app icons (if assets/icon-only.png exists)
+      - name: Generate app icons
         run: |
+          echo "Files in assets/:"; ls -la assets 2>&1 || true
           if [ -f assets/icon-only.png ]; then
             npx @capacitor/assets generate --android \
-              --iconBackgroundColor '#ffffff' --iconBackgroundColorDark '#ffffff'
+              --iconBackgroundColor '#E64E27' --iconBackgroundColorDark '#E64E27'
           else
-            echo "No assets/icon-only.png - using the default icon"
+            echo "::warning::assets/icon-only.png NOT FOUND - the default Capacitor icon will be used"
           fi
 
       - name: Sync web assets
