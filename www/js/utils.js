@@ -117,6 +117,64 @@ export function addDurationToDate(dateStr, amount, unit) {
   return toISO(d);
 }
 
+/**
+ * آخر يوم في العلاج مع احتساب يوم البداية ضمن المدة:
+ * البداية 6 كانون الأول + 3 أيام => آخر يوم 8 كانون الأول.
+ */
+export function courseEndDate(startStr, amount, unit) {
+  const raw = addDurationToDate(startStr, amount, unit);
+  if (!raw || Number(amount) < 1) return null;
+  const d = parseISO(raw);
+  d.setDate(d.getDate() - 1);
+  return toISO(d);
+}
+
+/** عبارة عددية عربية: يوم واحد، يومين، 3 أيام، 11 يوماً (ونفس الشيء للأسبوع والشهر). */
+export function countPhrase(n, unit) {
+  const forms = {
+    "يوم": ["يوم واحد", "يومين", "أيام", "يوماً"],
+    "أسبوع": ["أسبوع واحد", "أسبوعين", "أسابيع", "أسبوعاً"],
+    "شهر": ["شهر واحد", "شهرين", "أشهر", "شهراً"],
+  }[unit];
+  if (!forms) return `${n}`;
+  if (n === 1) return forms[0];
+  if (n === 2) return forms[1];
+  return n <= 10 ? `${n} ${forms[2]}` : `${n} ${forms[3]}`;
+}
+
+/**
+ * مدة العلاج للعرض: تُستعمل القيمة المحفوظة إن كانت ما تزال متوافقة مع التاريخين،
+ * وإلا تُستنتج من الفرق (أسابيع إن كانت من مضاعفات 7 وإلا أياماً). يرجع null عند خطأ.
+ */
+export function courseDuration(startStr, endStr, savedNum, savedUnit) {
+  const s = parseISO(startStr), e = parseISO(endStr);
+  if (!s || !e || e < s) return null;
+  const n = Number(savedNum);
+  if (savedUnit && Number.isInteger(n) && n >= 1 &&
+      courseEndDate(startStr, n, savedUnit) === normalizeDate(endStr)) {
+    return { n, unit: savedUnit };
+  }
+  const days = Math.round((e - s) / 86400000) + 1;
+  return days >= 7 && days % 7 === 0
+    ? { n: days / 7, unit: "أسبوع" } : { n: days, unit: "يوم" };
+}
+
+/**
+ * حالة العلاج بالنسبة لليوم: نص العد التنازلي + صنف اللون.
+ * اليوم الأخير يُحتسب ضمن المتبقي (متبقي يوم واحد = آخر يوم اليوم).
+ */
+export function courseStatus(startStr, endStr, today = new Date()) {
+  const d = daysUntil(endStr, today);        // الأيام حتى آخر يوم
+  if (d === null) return null;
+  const toStart = startStr ? daysUntil(startStr, today) : null;
+  if (toStart !== null && toStart > 0) {
+    return { text: `يبدأ بعد ${countPhrase(toStart, "يوم")}`, cls: "ok" };
+  }
+  if (d < 0) return { text: `انتهى منذ ${countPhrase(-d, "يوم")}`, cls: "overdue" };
+  if (d === 0) return { text: "آخر يوم اليوم", cls: "soon" };
+  return { text: `متبقي ${countPhrase(d + 1, "يوم")}`, cls: d <= 7 ? "soon" : "ok" };
+}
+
 export function expectedHatchDate(eggDateStr) {
   const d = parseISO(eggDateStr);
   if (!d) return null;

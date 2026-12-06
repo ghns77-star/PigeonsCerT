@@ -101,4 +101,45 @@ const pg = U.csvRowsToPigeons(U.parseCsv("رقم الحجل,جد الطير (م�
 assert.equal(pg.parsed[0].p_paternal_gfather, "A");
 assert.equal(pg.parsed[0].m_maternal_gmother, "B");
 
+// آخر يوم يشمل يوم البداية (6 كانون الأول + 3 أيام = 8)
+assert.equal(U.courseEndDate("2026-12-06", 3, "يوم"), "2026-12-08");
+assert.equal(U.courseEndDate("2026-12-06", 1, "يوم"), "2026-12-06");
+assert.equal(U.courseEndDate("2026-12-06", 2, "أسبوع"), "2026-12-19");
+assert.equal(U.courseEndDate("2026-12-06", 1, "شهر"), "2027-01-05");
+assert.equal(U.courseEndDate("2026-12-30", 5, "يوم"), "2027-01-03");
+assert.equal(U.courseEndDate("2026-12-06", 0, "يوم"), null);
+assert.equal(U.courseEndDate("bad", 3, "يوم"), null);
+
+// عبارات المدة
+assert.equal(U.countPhrase(1, "يوم"), "يوم واحد");
+assert.equal(U.countPhrase(2, "يوم"), "يومين");
+assert.equal(U.countPhrase(3, "يوم"), "3 أيام");
+assert.equal(U.countPhrase(10, "يوم"), "10 أيام");
+assert.equal(U.countPhrase(11, "يوم"), "11 يوماً");
+assert.equal(U.countPhrase(2, "أسبوع"), "أسبوعين");
+assert.equal(U.countPhrase(3, "أسبوع"), "3 أسابيع");
+assert.equal(U.countPhrase(1, "شهر"), "شهر واحد");
+assert.equal(U.countPhrase(6, "شهر"), "6 أشهر");
+
+// استنتاج المدة وعرضها
+assert.deepEqual(U.courseDuration("2026-12-06", "2026-12-08"), { n: 3, unit: "يوم" });
+assert.deepEqual(U.courseDuration("2026-12-06", "2026-12-19"), { n: 2, unit: "أسبوع" });
+assert.deepEqual(U.courseDuration("2026-12-06", "2027-01-05", 1, "شهر"), { n: 1, unit: "شهر" }); // المحفوظة
+assert.deepEqual(U.courseDuration("2026-12-06", "2026-12-10", 1, "شهر"), { n: 5, unit: "يوم" }); // لم تعد متوافقة
+assert.equal(U.courseDuration("2026-12-06", "2026-12-01"), null);
+assert.equal(U.courseDuration("", "2026-12-01"), null);
+
+// العد التنازلي (اليوم الأخير يُحتسب ضمن المتبقي)
+const day = (y, m, d) => new Date(y, m - 1, d);
+let st = U.courseStatus("2026-12-06", "2026-12-08", day(2026, 12, 6));
+assert.deepEqual(st, { text: "متبقي 3 أيام", cls: "soon" });
+st = U.courseStatus("2026-12-06", "2026-12-08", day(2026, 12, 7)); assert.equal(st.text, "متبقي يومين");
+st = U.courseStatus("2026-12-06", "2026-12-08", day(2026, 12, 8)); assert.equal(st.text, "آخر يوم اليوم");
+st = U.courseStatus("2026-12-06", "2026-12-08", day(2026, 12, 9));
+assert.deepEqual(st, { text: "انتهى منذ يوم واحد", cls: "overdue" });
+st = U.courseStatus("2026-12-06", "2026-12-08", day(2026, 12, 4)); assert.equal(st.text, "يبدأ بعد يومين");
+st = U.courseStatus("2026-12-06", "2027-01-30", day(2026, 12, 6));
+assert.equal(st.cls, "ok"); assert.equal(st.text, "متبقي 56 يوماً");
+assert.equal(U.courseStatus("2026-12-06", "", day(2026, 12, 6)), null);
+
 console.log("utils tests passed");
