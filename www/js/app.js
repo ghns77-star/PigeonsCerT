@@ -49,11 +49,13 @@ const state = {
   all: [],
   photoIds: new Set(),
   selected: new Set(),
-  sort: { key: "id", reverse: false },
+  sort: { key: "id", reverse: true }, // الأحدث إضافةً أولاً
   filter: null, // {type:'basic',field,keyword} | {type:'adv',criteria:[[field,value,related]]}
   tab: "pigeons",
   treatments: [],
   pairings: [],
+  selT: new Set(), // تحديد العلاجات
+  selP: new Set(), // تحديد مقترحات الاقتران
 };
 
 /* =====================================================================
@@ -228,11 +230,27 @@ function updateFilterBanner() {
   } else b.hidden = true;
 }
 
+const SELBARS = {
+  pigeons: [["edit", "✏️ تعديل"], ["copy", "📋 نسخ"], ["tree", "🌳 النسب"],
+    ["cert", "🖨️ شهادة"], ["del", "🗑️ حذف", "danger"]],
+  treatments: [["edit", "✏️ تعديل"], ["copy", "📋 نسخ"], ["del", "🗑️ حذف", "danger"]],
+  pairings: [["edit", "✏️ تعديل"], ["copy", "📋 نسخ"], ["del", "🗑️ حذف", "danger"]],
+};
+
+const currentSel = () =>
+  state.tab === "pigeons" ? state.selected
+    : state.tab === "treatments" ? state.selT : state.selP;
+
 function updateSelUI() {
-  const n = state.selected.size;
-  $("#selbar").hidden = n === 0 || state.tab !== "pigeons";
-  $("#selCount").textContent = `${n} محدد`;
-  $("#fab").hidden = (state.tab === "pigeons" && n > 0);
+  const n = currentSel().size;
+  const bar = $("#selbar");
+  bar.hidden = n === 0;
+  if (n) {
+    bar.innerHTML = `<span id="selCount" class="selcount">${n} محدد</span>` +
+      SELBARS[state.tab].map(([act, label, cls]) =>
+        `<button data-act="${act}"${cls ? ` class="${cls}"` : ""}>${label}</button>`).join("");
+  }
+  $("#fab").hidden = n > 0;
 }
 
 function toggleSelect(id) {
@@ -329,7 +347,12 @@ async function openPigeonForm(mode, pid = null) {
     // عند النسخ يبدأ السجل الجديد بدون صورة حتى لا تتكرر صورة طير على آخر
     if (mode === "edit") photoBlob = await DB.getPhoto(pid);
   }
-  const val = (k) => esc(mode === "copy" && k === "ring_number" ? "" : rec[k] ?? "");
+  // رقم الحجل الافتراضي: 1 عند الإضافة و 2 عند النسخ (قابل للتعديل وللحذف)
+  const val = (k) => {
+    if (k === "ring_number" && mode === "add") return "1";
+    if (k === "ring_number" && mode === "copy") return "2";
+    return esc(rec[k] ?? "");
+  };
 
   let ringColor = rec.ring_color || U.fciRingColorForDate();
   let hatchManual = false;
@@ -758,49 +781,56 @@ async function exportSimple({ rows, header, keys, filename, title, emptyMsg }) {
    ===================================================================== */
 async function loadTreatments() {
   state.treatments = await DB.getTreatments();
+  state.selT.clear();
   renderTreatments();
 }
 
-function renderTreatments() {
-  const list = $("#treatList");
+function treatmentRows() {
   const kw = U.normalizeDigits($("#treatSearch").value.trim()).toLowerCase();
-  const all = state.treatments;
-  const rows = all
+  return state.treatments
     .filter((t) => !kw || [t.title, t.target, t.given_date, t.next_date, t.notes]
       .some((v) => String(v ?? "").toLowerCase().includes(kw)))
     .sort((a, b) => {
       const da = a.next_date || "9999-99-99", db = b.next_date || "9999-99-99";
       return da < db ? -1 : da > db ? 1 : 0;
     });
+}
+
+function renderTreatments() {
+  const list = $("#treatList");
+  const rows = treatmentRows();
   if (!rows.length) {
     list.innerHTML = `<div class="empty">${
-      all.length ? "لا توجد نتائج مطابقة." : "لا توجد سجلات. اضغط ＋ لإضافة علاج أو تطعيم أو مكمل."}</div>`;
+      state.treatments.length ? "لا توجد نتائج مطابقة."
+        : "لا توجد سجلات. اضغط ＋ لإضافة علاج أو تطعيم أو مكمل."}</div>`;
+    updateSelUI();
     return;
   }
   list.innerHTML = rows.map((t) => {
-    let cls = "", status = "";
-    const d = t.next_date ? U.daysUntil(t.next_date) : null;
-    if (d !== null) {
-      if (d < 0) { cls = "overdue"; status = `متأخر ${-d} يوم`; }
-      else if (d <= 7) { cls = "soon"; status = d === 0 ? "اليوم" : `بعد ${d} يوم`; }
-      else { cls = "ok"; status = `بعد ${d} يوم`; }
-    }
-    return `<article class="card treat ${cls}" data-id="${t.id}">
+    const st = t.next_date ? U.courseStatus(t.given_date, t.next_date) : null;
+    const dur = t.next_date ? U.courseDuration(t.given_date, t.next_date, t.dur_num, t.dur_unit) : null;
+    const sel = state.selT.has(t.id) ? " selected" : "";
+    return `<article class="card treat ${st ? st.cls : ""}${sel}" data-id="${t.id}">
+      <span class="box"></span>
       <div class="info">
         <div class="l1"><b>${esc(t.title)}</b></div>
         ${t.target ? `<div class="m">المستهدف: ${esc(t.target)}</div>` : ""}
-        <div class="m">البداية: ${bd(t.given_date)}${t.next_date ? `  ←  آخر يوم / القادمة: ${bd(t.next_date)}` : ""}</div>
+        <div class="m">البداية: ${bd(t.given_date)}${t.next_date ? `  ←  آخر يوم: ${bd(t.next_date)}` : ""}</div>
+        ${dur ? `<div class="m">⏱ مدة العلاج: <b>${esc(U.countPhrase(dur.n, dur.unit))}</b></div>` : ""}
         ${t.notes ? `<div class="m">📝 ${esc(t.notes)}</div>` : ""}
       </div>
-      ${status ? `<span class="status">${status}</span>` : ""}
+      ${st ? `<span class="status">${esc(st.text)}</span>` : ""}
     </article>`;
   }).join("");
+  updateSelUI();
 }
 
-async function openTreatmentForm(tid = null) {
+/** mode: add | edit | copy (النسخ يفتح نموذجاً مملوءاً لإنشاء سجل جديد). */
+async function openTreatmentForm(tid = null, mode = tid ? "edit" : "add") {
   const rec = tid ? await DB.getTreatment(tid) : {};
   if (tid && !rec) return;
   const v = (k) => esc(rec[k] ?? "");
+  const durUnit = rec.dur_unit || "يوم";
   const form = document.createElement("form");
   form.className = "form";
   form.autocomplete = "off";
@@ -813,19 +843,23 @@ async function openTreatmentForm(tid = null) {
     <input type="date" name="given_date" value="${v("given_date")}">
     <label class="lbl">مدة العلاج / الكورس (اختياري لاحتساب آخر يوم)</label>
     <div class="ring-row">
-      <input type="number" name="dur_num" min="1" max="365" inputmode="numeric" style="width:90px">
-      <select name="dur_unit"><option>يوم</option><option>أسبوع</option><option>شهر</option></select>
+      <input type="number" name="dur_num" min="1" max="365" inputmode="numeric" style="width:90px" value="${v("dur_num")}">
+      <select name="dur_unit">${["يوم", "أسبوع", "شهر"].map((u) =>
+        `<option${u === durUnit ? " selected" : ""}>${u}</option>`).join("")}</select>
       <button type="button" class="btn small teal" id="durCalc">⏱️ احتساب آخر يوم</button>
     </div>
+    <div class="hint">يُحتسب يوم البداية ضمن المدة: البداية 6 والمدة 3 أيام = آخر يوم 8.</div>
     <label class="lbl">آخر يوم بالعلاج / الجرعة القادمة</label>
     <input type="date" name="next_date" value="${v("next_date")}">
     <label class="lbl">ملاحظات</label>
     <textarea name="notes">${v("notes")}</textarea>
     <div class="actions">
       <button type="submit" class="btn primary">حفظ</button>
-      ${tid ? '<button type="button" class="btn danger" id="trDel">حذف</button>' : ""}
+      ${mode === "edit" ? '<button type="button" class="btn danger" id="trDel">حذف</button>' : ""}
     </div>`;
-  const sh = openSheet(tid ? "تعديل العلاج / التطعيم / المكمل" : "إضافة علاج أو تطعيم أو مكمل", form);
+  const sh = openSheet(
+    { add: "إضافة علاج أو تطعيم أو مكمل", edit: "تعديل العلاج / التطعيم / المكمل",
+      copy: "نسخ سجل (سجل جديد بنفس البيانات)" }[mode], form);
 
   $("#durCalc", form).onclick = () => {
     const start = form.elements.given_date.value.trim();
@@ -838,7 +872,7 @@ async function openTreatmentForm(tid = null) {
       alert("أدخل عدداً صحيحاً موجباً للمدة (مثلاً 5 أيام أو 2 أسبوع).");
       return;
     }
-    const end = U.addDurationToDate(start, Number(num), form.elements.dur_unit.value);
+    const end = U.courseEndDate(start, Number(num), form.elements.dur_unit.value);
     if (end) form.elements.next_date.value = end;
   };
 
@@ -854,7 +888,15 @@ async function openTreatmentForm(tid = null) {
     }
     data.given_date = U.normalizeDate(data.given_date);
     data.next_date = U.normalizeDate(data.next_date);
-    if (tid) await DB.updateTreatment(tid, data);
+    // تُحفظ المدة المُدخلة فقط إن كانت ما تزال متوافقة مع آخر يوم
+    const n = Number(U.normalizeDigits(form.elements.dur_num.value).trim());
+    const unit = form.elements.dur_unit.value;
+    if (Number.isInteger(n) && n >= 1 && data.next_date &&
+        U.courseEndDate(data.given_date, n, unit) === data.next_date) {
+      data.dur_num = n;
+      data.dur_unit = unit;
+    }
+    if (mode === "edit") await DB.updateTreatment(tid, data);
     else await DB.addTreatment(data);
     sh.close();
     await loadTreatments();
@@ -886,25 +928,31 @@ const importTreatmentsCsv = () =>
    ===================================================================== */
 async function loadPairings() {
   state.pairings = await DB.getPairings();
+  state.selP.clear();
   renderPairings();
 }
 
-function renderPairings() {
-  const list = $("#pairList");
+function pairingRows() {
   const kw = U.normalizeDigits($("#pairSearch").value.trim()).toLowerCase();
-  const all = state.pairings;
   // البحث يشمل اسم الطائر المرتبط برقم حجل الذكر أو الأنثى
   const matchedRings = new Set(
     kw ? state.all.filter((p) => p.ring_number &&
       String(p.name ?? "").toLowerCase().includes(kw)).map((p) => p.ring_number) : []);
-  const rows = all
+  return state.pairings
     .filter((r) => !kw || [r.male_ring, r.female_ring, r.target_date, r.notes]
       .some((v) => String(v ?? "").toLowerCase().includes(kw)) ||
       matchedRings.has(r.male_ring) || matchedRings.has(r.female_ring))
     .sort((a, b) => b.id - a.id);
+}
+
+function renderPairings() {
+  const list = $("#pairList");
+  const rows = pairingRows();
   if (!rows.length) {
     list.innerHTML = `<div class="empty">${
-      all.length ? "لا توجد نتائج مطابقة." : "لا توجد مقترحات اقتران. اضغط ＋ لإضافة مقترح."}</div>`;
+      state.pairings.length ? "لا توجد نتائج مطابقة."
+        : "لا توجد مقترحات اقتران. اضغط ＋ لإضافة مقترح."}</div>`;
+    updateSelUI();
     return;
   }
   const nameOf = (ring) => {
@@ -912,7 +960,8 @@ function renderPairings() {
     return p && p.name ? ` (${esc(p.name)})` : "";
   };
   list.innerHTML = rows.map((r) => `
-    <article class="card pair" data-id="${r.id}">
+    <article class="card pair${state.selP.has(r.id) ? " selected" : ""}" data-id="${r.id}">
+      <span class="box"></span>
       <div class="info">
         <div class="l1"><b>♂ ${bd(r.male_ring)}</b><span class="nm">${nameOf(r.male_ring)}</span></div>
         <div class="l1"><b>♀ ${bd(r.female_ring)}</b><span class="nm">${nameOf(r.female_ring)}</span></div>
@@ -920,9 +969,10 @@ function renderPairings() {
         ${r.notes ? `<div class="m">📝 ${esc(r.notes)}</div>` : ""}
       </div>
     </article>`).join("");
+  updateSelUI();
 }
 
-async function openPairingForm(pid = null) {
+async function openPairingForm(pid = null, mode = pid ? "edit" : "add") {
   const rec = pid ? await DB.getPairing(pid) : {};
   if (pid && !rec) return;
   const v = (k) => esc(rec[k] ?? "");
@@ -940,9 +990,11 @@ async function openPairingForm(pid = null) {
     <input name="notes" value="${v("notes")}">
     <div class="actions">
       <button type="submit" class="btn primary">حفظ</button>
-      ${pid ? '<button type="button" class="btn danger" id="prDel">حذف</button>' : ""}
+      ${mode === "edit" ? '<button type="button" class="btn danger" id="prDel">حذف</button>' : ""}
     </div>`;
-  const sh = openSheet(pid ? "تعديل مقترح الاقتران" : "إضافة مقترح اقتران", form);
+  const sh = openSheet(
+    { add: "إضافة مقترح اقتران", edit: "تعديل مقترح الاقتران",
+      copy: "نسخ مقترح (سجل جديد بنفس البيانات)" }[mode], form);
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const data = {};
@@ -958,7 +1010,7 @@ async function openPairingForm(pid = null) {
       return;
     }
     data.target_date = U.normalizeDate(data.target_date);
-    if (pid) await DB.updatePairing(pid, data);
+    if (mode === "edit") await DB.updatePairing(pid, data);
     else await DB.addPairing(data);
     sh.close();
     await loadPairings();
@@ -1079,10 +1131,45 @@ function init() {
     if (card) toggleSelect(Number(card.dataset.id));
   });
 
-  // شريط الإجراءات
+  // ---- شريط الإجراءات (يتبدّل حسب التبويب) ----
+  // مشترك للعلاج ومقترح الاقتران: تعديل (واحد) / نسخ (واحد يفتح نموذجاً، وأكثر يُنسخ مباشرة) / حذف
+  async function listActions(act, { set, rows, form, getAll, addMany, delMany, reload }) {
+    const ids = rows().map((r) => r.id).filter((id) => set.has(id));
+    if (!ids.length) return;
+    if (act === "edit") {
+      if (ids.length > 1) { alert("يرجى تحديد سجل واحد فقط للتعديل في نفس الوقت."); return; }
+      form(ids[0], "edit");
+    } else if (act === "copy") {
+      if (ids.length === 1) { form(ids[0], "copy"); return; }
+      const recs = (await getAll()).filter((r) => set.has(r.id)).map(({ id, ...rest }) => rest);
+      await addMany(recs);
+      await reload();
+      toast(`تم نسخ ${recs.length} سجل`);
+    } else if (act === "del") {
+      if (!confirm(`هل أنت متأكد من حذف السجلات المحددة (عددها: ${ids.length})؟`)) return;
+      await delMany(ids);
+      await reload();
+      toast("تم الحذف");
+    }
+  }
+
   $("#selbar").addEventListener("click", async (e) => {
     const act = e.target.closest("button")?.dataset.act;
     if (!act) return;
+    if (state.tab === "treatments") {
+      return listActions(act, {
+        set: state.selT, rows: treatmentRows, form: openTreatmentForm,
+        getAll: DB.getTreatments, addMany: DB.addTreatments,
+        delMany: DB.deleteTreatments, reload: loadTreatments,
+      });
+    }
+    if (state.tab === "pairings") {
+      return listActions(act, {
+        set: state.selP, rows: pairingRows, form: openPairingForm,
+        getAll: DB.getPairings, addMany: DB.addPairings,
+        delMany: DB.deletePairings, reload: loadPairings,
+      });
+    }
     const ids = orderedSelectedIds();
     if (!ids.length) return;
     if (act === "edit") {
@@ -1099,23 +1186,39 @@ function init() {
     }
   });
 
-  // العلاجات
-  $("#treatList").addEventListener("click", (e) => {
-    const card = e.target.closest(".card");
-    if (card) openTreatmentForm(Number(card.dataset.id));
-  });
-  $("#treatSearch").addEventListener("input", renderTreatments);
-  $("#treatClear").onclick = () => { $("#treatSearch").value = ""; renderTreatments(); };
+  // ---- العلاجات ----
+  const bindSelectable = (listSel, set, render) => {
+    $(listSel).addEventListener("click", (e) => {
+      const card = e.target.closest(".card");
+      if (!card) return;
+      const id = Number(card.dataset.id);
+      if (set.has(id)) set.delete(id); else set.add(id);
+      card.classList.toggle("selected", set.has(id));
+      updateSelUI();
+    });
+  };
+  bindSelectable("#treatList", state.selT);
+  $("#treatSearch").addEventListener("input", () => { state.selT.clear(); renderTreatments(); });
+  $("#treatClear").onclick = () => { $("#treatSearch").value = ""; state.selT.clear(); renderTreatments(); };
+  $("#treatSelAll").onclick = () => {
+    const rows = treatmentRows();
+    if (state.selT.size === rows.length) state.selT.clear();
+    else rows.forEach((r) => state.selT.add(r.id));
+    renderTreatments();
+  };
   $("#treatExport").onclick = exportTreatmentsCsv;
   $("#treatImport").onclick = importTreatmentsCsv;
 
-  // مقترح اقران
-  $("#pairList").addEventListener("click", (e) => {
-    const card = e.target.closest(".card");
-    if (card) openPairingForm(Number(card.dataset.id));
-  });
-  $("#pairSearch").addEventListener("input", renderPairings);
-  $("#pairClear").onclick = () => { $("#pairSearch").value = ""; renderPairings(); };
+  // ---- مقترح اقران ----
+  bindSelectable("#pairList", state.selP);
+  $("#pairSearch").addEventListener("input", () => { state.selP.clear(); renderPairings(); });
+  $("#pairClear").onclick = () => { $("#pairSearch").value = ""; state.selP.clear(); renderPairings(); };
+  $("#pairSelAll").onclick = () => {
+    const rows = pairingRows();
+    if (state.selP.size === rows.length) state.selP.clear();
+    else rows.forEach((r) => state.selP.add(r.id));
+    renderPairings();
+  };
   $("#pairExport").onclick = exportPairingsCsv;
   $("#pairImport").onclick = importPairingsCsv;
 
@@ -1124,7 +1227,12 @@ function init() {
   if (AppPlugin && AppPlugin.addListener) {
     AppPlugin.addListener("backButton", () => {
       if (sheets.length) sheets[sheets.length - 1].close();
-      else if (state.selected.size) { state.selected.clear(); renderPigeons(); }
+      else if (currentSel().size) {
+        currentSel().clear();
+        if (state.tab === "pigeons") renderPigeons();
+        else if (state.tab === "treatments") renderTreatments();
+        else renderPairings();
+      }
       else AppPlugin.exitApp();
     });
   }

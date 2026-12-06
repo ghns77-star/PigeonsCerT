@@ -116,6 +116,11 @@ export const updateTreatment = (id, rec) =>
   run("treatments", "readwrite", (t) =>
     req(t.objectStore("treatments").put({ ...rec, id })));
 
+export const deleteTreatments = (ids) =>
+  run("treatments", "readwrite", (t) => {
+    ids.forEach((id) => t.objectStore("treatments").delete(id));
+  });
+
 export const deleteTreatment = (id) =>
   run("treatments", "readwrite", (t) => {
     t.objectStore("treatments").delete(id);
@@ -151,6 +156,11 @@ export const addPairings = (list) =>
 export const updatePairing = (id, rec) =>
   run("pairings", "readwrite", (t) =>
     req(t.objectStore("pairings").put({ ...rec, id })));
+
+export const deletePairings = (ids) =>
+  run("pairings", "readwrite", (t) => {
+    ids.forEach((id) => t.objectStore("pairings").delete(id));
+  });
 
 export const deletePairing = (id) =>
   run("pairings", "readwrite", (t) => {

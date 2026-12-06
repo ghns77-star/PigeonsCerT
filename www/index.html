@@ -45,6 +45,7 @@
           <button id="treatClear" class="btn small">إلغاء</button>
         </div>
         <div class="row">
+          <button id="treatSelAll" class="btn small">☑ الكل</button>
           <button id="treatExport" class="btn small" style="background:#795548;color:#fff">📤 تصدير CSV</button>
           <button id="treatImport" class="btn small" style="background:#3f51b5;color:#fff">📥 استيراد CSV</button>
         </div>
@@ -60,6 +61,7 @@
           <button id="pairClear" class="btn small">إلغاء</button>
         </div>
         <div class="row">
+          <button id="pairSelAll" class="btn small">☑ الكل</button>
           <button id="pairExport" class="btn small" style="background:#795548;color:#fff">📤 تصدير CSV</button>
           <button id="pairImport" class="btn small" style="background:#3f51b5;color:#fff">📥 استيراد CSV</button>
         </div>
@@ -70,14 +72,7 @@
 
   <button id="fab" class="fab" aria-label="إضافة">＋</button>
 
-  <div id="selbar" class="selbar" hidden>
-    <span id="selCount" class="selcount"></span>
-    <button data-act="edit">✏️ تعديل</button>
-    <button data-act="copy">📋 نسخ</button>
-    <button data-act="tree">🌳 النسب</button>
-    <button data-act="cert">🖨️ شهادة</button>
-    <button data-act="del" class="danger">🗑️ حذف</button>
-  </div>
+  <div id="selbar" class="selbar" hidden></div>
 
   <nav class="tabbar">
     <button data-tab="pigeons" class="active">🐦 سجل الطيور</button>
