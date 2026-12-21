@@ -68,6 +68,19 @@
       </div>
       <div id="pairList" class="list"></div>
     </section>
+
+    <!-- ======== الطيور الخارجة ======== -->
+    <section id="tab-outgoing" hidden>
+      <div class="toolbar">
+        <div class="row">
+          <input id="outSearch" type="search" placeholder="🔍 بحث (رقم، اسم، سبب الفقد...)" autocomplete="off">
+          <button id="outClear" class="btn small">إلغاء</button>
+          <button id="outSelAll" class="btn small">☑ الكل</button>
+        </div>
+        <div id="outCount" class="count"></div>
+      </div>
+      <div id="outList" class="list"></div>
+    </section>
   </main>
 
   <button id="fab" class="fab" aria-label="إضافة">＋</button>
@@ -78,6 +91,7 @@
     <button data-tab="pigeons" class="active">🐦 سجل الطيور</button>
     <button data-tab="treatments">💉 علاج ومكملات</button>
     <button data-tab="pairings">🤝 مقترح اقران</button>
+    <button data-tab="outgoing">🚪 الطيور الخارجة</button>
   </nav>
 
   <div id="sheetRoot"></div>

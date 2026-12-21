@@ -3,31 +3,47 @@ import * as U from "./utils.js";
 
 const esc = U.escapeHtml;
 
-export function ancestorRingHtml(ringValue, fallback = "---") {
+export function ancestorRingHtml(ringValue, fallback = "---", opts = {}) {
   if (!ringValue) return `<span>${esc(fallback)}</span>`;
   const ring = String(ringValue).trim();
-  const color = U.ringColorForAncestorRing(ring);
+  const year = U.parseRingYear(opts.year);
+  // تُضاف السنة المُدخلة بجانب الرقم ما لم تكن مكتوبة فيه أصلاً
+  const shown = year !== null && !ring.includes(String(year)) ? `${ring}-${year}` : ring;
+  const color = opts.color || U.ancestorAutoColor(ring, opts.year);
   if (color) {
     const hex = U.ringColorHex(color);
     const fg = U.contrastFg(hex);
     return (
       `<span style="display:inline-block;padding:3px 8px;background:${hex};` +
       `color:${fg};border:1px solid #333;border-radius:3px;font-weight:bold;">` +
-      `${esc(ring)}</span>`
+      `<bdi>${esc(shown)}</bdi></span>`
     );
   }
-  return `<bdi>${esc(ring)}</bdi>`;
+  return `<bdi>${esc(shown)}</bdi>`;
+}
+
+/** خانة نسب من سجل الطير: الرقم + السنة + اللون المحفوظة معه. */
+export function ancestorHtml(p, key, fallback = "---") {
+  return ancestorRingHtml(p[key], fallback, {
+    year: p[key + "_year"], color: p[key + "_color"],
+  });
 }
 
 /** photoUri: data URI لصورة هذا الطير فقط، أو null. */
 export function certificateInnerHtml(p, photoUri) {
-  const ringDisplay = U.formatRingDisplay(p.ring_number, p.hatch_date) || "بدون حجل";
+  const ringDisplay = U.formatRingDisplay(p.ring_number, p.hatch_date, p.ring_year) || "بدون حجل";
   const ringHex = U.ringColorHex(p.ring_color || "");
   const ringFg = U.contrastFg(ringHex);
   const val = (x) => esc(x || "-");
   const loft = p.loft_name || "";
   const subtitle =
     "نظام إدارة وترقيم الحمام المحلي" + (loft ? ` - ${esc(loft)}` : "");
+  // الجيل الرابع (والدا الأجداد) يظهر فقط إن أُدخلت بياناته عبر زر «+»
+  const gg = U.hasGreatGrandparents(p);
+  const ggColumn = gg
+    ? `<div class="gg-col">${U.GG_SLOTS.map(([k, label]) =>
+      `<div class="box ggbox"><div class="box-title">${label}</div><div>${ancestorHtml(p, k)}</div></div>`).join("")}</div>`
+    : "";
   const photoHtml = photoUri
     ? `<img src="${photoUri}" alt="صورة الحمامة">`
     : `<span class="no-photo">لا توجد صورة</span>`;
@@ -36,21 +52,22 @@ export function certificateInnerHtml(p, photoUri) {
 <div class="certificate">
 <h2>🏆 شهادة نسب رسمية (PEDIGREE CERTIFICATE) 🏆</h2>
 <div class="subtitle">${subtitle}</div>
-<div class="grid">
+<div class="grid${gg ? " g4" : ""}">
+  ${ggColumn}
   <div>
-    <div class="box gfather"><div class="box-title">جد الطير (من الأب)</div><div>${ancestorRingHtml(p.p_paternal_gfather)}</div></div><br>
-    <div class="box gfather"><div class="box-title">جدة الطير (من الأب)</div><div>${ancestorRingHtml(p.p_paternal_gmother)}</div></div><br>
-    <div class="box gfather" style="background:#e8f5e9"><div class="box-title">جد الطير (من الأم)</div><div>${ancestorRingHtml(p.m_maternal_gfather)}</div></div><br>
-    <div class="box gfather" style="background:#e8f5e9"><div class="box-title">جدة الطير (من الأم)</div><div>${ancestorRingHtml(p.m_maternal_gmother)}</div></div>
+    <div class="box gfather"><div class="box-title">جد الطير (من الأب)</div><div>${ancestorHtml(p, "p_paternal_gfather")}</div></div><br>
+    <div class="box gfather"><div class="box-title">جدة الطير (من الأب)</div><div>${ancestorHtml(p, "p_paternal_gmother")}</div></div><br>
+    <div class="box gfather" style="background:#e8f5e9"><div class="box-title">جد الطير (من الأم)</div><div>${ancestorHtml(p, "m_maternal_gfather")}</div></div><br>
+    <div class="box gfather" style="background:#e8f5e9"><div class="box-title">جدة الطير (من الأم)</div><div>${ancestorHtml(p, "m_maternal_gmother")}</div></div>
   </div>
   <div>
     <div class="box father" style="height:110px;display:flex;flex-direction:column;justify-content:center">
       <div class="box-title">الأب</div>
-      <div style="font-size:15px;margin-top:5px">${ancestorRingHtml(p.father_ring, "غير متوفر")}</div>
+      <div style="font-size:15px;margin-top:5px">${ancestorHtml(p, "father_ring", "غير متوفر")}</div>
     </div><br><br>
     <div class="box mother" style="height:110px;display:flex;flex-direction:column;justify-content:center">
       <div class="box-title">الأم</div>
-      <div style="font-size:15px;margin-top:5px">${ancestorRingHtml(p.mother_ring, "غير متوفر")}</div>
+      <div style="font-size:15px;margin-top:5px">${ancestorHtml(p, "mother_ring", "غير متوفر")}</div>
     </div>
   </div>
   <div>
@@ -63,8 +80,8 @@ export function certificateInnerHtml(p, photoUri) {
       <p><strong>الاسم:</strong> ${val(p.name)}</p>
       <p><strong>الجنس:</strong> ${val(p.gender)}</p>
       <p><strong>لون الريش:</strong> ${val(p.color)}</p>
-      <p><strong>السلالة:</strong> ${val(p.strain)}</p>
-      <p><strong>العش / القفص:</strong> ${val(p.nest_box)}</p>
+      ${p.strain ? `<p><strong>السلالة:</strong> ${val(p.strain)}</p>` : ""}
+      ${p.nest_box ? `<p><strong>العش / القفص:</strong> ${val(p.nest_box)}</p>` : ""}
       <p><strong>تاريخ الفقس:</strong> ${val(p.hatch_date)}</p>
       <p><strong>إنجازات/سباقات:</strong> ${val(p.race_results)}</p>
       <p><strong>المربي / اللوفت:</strong> ${val(p.loft_name)}</p>
@@ -88,6 +105,10 @@ export const CERT_CSS = `
 .cert-root .box { padding: 12px; border-radius: 6px; border: 1px solid #ccc; font-size: 13px; }
 .cert-root .box-title { font-weight: bold; font-size: 12px; margin-bottom: 5px; color: #444;
   border-bottom: 1px solid rgba(0,0,0,0.1); padding-bottom: 3px; }
+.cert-root .grid.g4 { grid-template-columns: 1fr 1fr 1fr 1.1fr; gap: 10px; }
+.cert-root .gg-col { display: flex; flex-direction: column; gap: 6px; }
+.cert-root .ggbox { background: #f3e5f5; padding: 6px 8px; font-size: 11px; }
+.cert-root .ggbox .box-title { font-size: 10px; margin-bottom: 3px; }
 .cert-root .gfather { background-color: #e3f2fd; }
 .cert-root .father { background-color: #bbdefb; font-weight: bold; }
 .cert-root .mother { background-color: #c8e6c9; font-weight: bold; }

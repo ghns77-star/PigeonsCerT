@@ -15,8 +15,9 @@ assert.equal(U.ringColorForHatchDate("2026-12-31"), "أحمر فاتح FCI");
 assert.equal(U.ringColorForHatchDate("bad"), null);
 
 // التواريخ
-assert.equal(U.expectedHatchDate("2026-01-20"), "2026-02-07");
-assert.equal(U.expectedHatchDate("2026-02-20"), "2026-03-10");
+assert.equal(U.expectedHatchDate("2026-01-20"), "2026-02-08");               // +19 يوماً
+assert.equal(U.expectedHatchDate("2026-02-20"), "2026-03-11");
+assert.equal(U.expectedHatchDate("2026-01-20", U.HATCH_DAYS_COPY), "2026-02-07"); // +18 عند النسخ
 assert.equal(U.validateDate("2026-02-30"), false);
 assert.equal(U.validateDate(""), true);
 assert.equal(U.normalizeDate("2026-5-1"), "2026-05-01");
@@ -141,5 +142,70 @@ st = U.courseStatus("2026-12-06", "2026-12-08", day(2026, 12, 4)); assert.equal(
 st = U.courseStatus("2026-12-06", "2027-01-30", day(2026, 12, 6));
 assert.equal(st.cls, "ok"); assert.equal(st.text, "متبقي 56 يوماً");
 assert.equal(U.courseStatus("2026-12-06", "", day(2026, 12, 6)), null);
+
+// ---- عدّاد الفقس و(باذن الله) ----
+const T = (y, m, dd) => new Date(y, m - 1, dd);
+assert.equal(U.hatchCountdown("2026-12-25", T(2026, 12, 21)), 4);
+assert.equal(U.hatchCountdown("2026-12-21", T(2026, 12, 21)), null);  // يوم الفقس: يختفي العدّاد
+assert.equal(U.hatchCountdown("2026-12-20", T(2026, 12, 21)), null);
+assert.equal(U.hatchCountdown("", T(2026, 12, 21)), null);
+
+// ---- عمر الطير بالأيام حتى إكمال شهر ----
+assert.equal(U.birdAgeDays("2026-12-21", T(2026, 12, 21)), 0);          // فقس اليوم
+assert.equal(U.birdAgeDays("2026-12-10", T(2026, 12, 21)), 11);
+assert.equal(U.birdAgeDays("2026-11-21", T(2026, 12, 20)), 29);         // آخر يوم يظهر
+assert.equal(U.birdAgeDays("2026-11-21", T(2026, 12, 21)), null);       // أكمل شهراً: يختفي
+assert.equal(U.birdAgeDays("2026-01-31", T(2026, 2, 27)), 27);
+assert.equal(U.birdAgeDays("2026-01-31", T(2026, 2, 28)), null);        // شهر من 31 كانون الثاني = 28 شباط
+assert.equal(U.birdAgeDays("2026-12-25", T(2026, 12, 21)), null);       // لم يفقس بعد
+assert.equal(U.ageText(0), "فقس اليوم");
+assert.equal(U.ageText(1), "العمر: يوم واحد");
+assert.equal(U.ageText(11), "العمر: 11 يوماً");
+
+// ---- سنة الحجل: اليدوية ثم تاريخ الفقس مع إزاحة آخر 3 أشهر ----
+assert.equal(U.parseRingYear("2026"), 2026);
+assert.equal(U.parseRingYear("٢٠٢٦"), 2026);
+assert.equal(U.parseRingYear("26"), null);
+assert.equal(U.parseRingYear("20266"), null);
+assert.equal(U.parseRingYear(""), null);
+assert.equal(U.ringYearFor("", "2023-11-10"), 2024);   // فقس تشرين الثاني 2023 => 2024
+assert.equal(U.ringYearFor("", "2023-09-30"), 2023);
+assert.equal(U.ringYearFor("", "2023-10-01"), 2024);
+assert.equal(U.ringYearFor("", "2023-12-31"), 2024);
+assert.equal(U.ringYearFor("2025", "2023-11-10"), 2025); // اليدوية أولاً
+assert.equal(U.ringYearFor("", ""), null);
+assert.equal(U.formatRingDisplay("77", "2023-11-10"), "77-2024");
+assert.equal(U.formatRingDisplay("77", "2023-11-10", "2023"), "77-2023");
+assert.equal(U.formatRingDisplay("77", "", "2027"), "77-2027");
+assert.equal(U.formatRingDisplay("77", "2026-04-02"), "77-2026");
+
+// ---- لون الحجل: السنة المُدخلة ثم تاريخ الفقس ----
+assert.equal(U.ringColorForPigeon("2027", "2026-04-01"), "أحمر فاتح FCI");
+assert.equal(U.ringColorForPigeon("", "2026-04-01"), "أزرق FCI");
+assert.equal(U.ringColorForPigeon("", "2026-11-01"), "أحمر فاتح FCI");   // الأشهر 10-12 للسنة التالية
+assert.equal(U.ringColorForPigeon("", ""), null);
+assert.equal(U.ringColorForPigeon("abc", "2026-04-01"), "أزرق FCI");
+assert.equal(U.ancestorAutoColor("55", "2028"), "أخضر FCI");
+assert.equal(U.ancestorAutoColor("55-2027", ""), "أحمر فاتح FCI");
+assert.equal(U.ancestorAutoColor("55", ""), null);
+
+// ---- الجيل الرابع ----
+assert.equal(U.GG_SLOTS.length, 8);
+assert.equal(U.hasGreatGrandparents({ gg_pgf_f: "9" }), true);
+assert.equal(U.hasGreatGrandparents({ gg_pgf_f: "  ", father_ring: "1" }), false);
+assert.equal(U.hasGreatGrandparents({}), false);
+
+// ---- CSV: سنة الحجل وبيانات الفقد ----
+const c2 = U.csvRowsToPigeons(U.parseCsv(
+  "رقم الحجل,سنة الحجل,تاريخ الفقس,سبب الفقد,تاريخ الفقد\n" +
+  "1,2027,2026-04-01,,\n" +          // اللون من السنة لا من الفقس
+  "2,,2026-04-01,بيع,2026-12-01\n" +
+  "3,26,2026-04-01,,\n"));           // سنة غير صحيحة
+assert.equal(c2.parsed.length, 2);
+assert.equal(c2.parsed[0].ring_color, "أحمر فاتح FCI");
+assert.equal(c2.parsed[0].out, undefined);
+assert.equal(c2.parsed[1].out, true);
+assert.equal(c2.parsed[1].out_reason, "بيع");
+assert.equal(c2.errors.length, 1);
 
 console.log("utils tests passed");

@@ -39,7 +39,11 @@ export const FCI_RING_COLORS = [
 ];
 export const FCI_RING_COLOR_START_YEAR = 2026;
 export const FCI_NEXT_YEAR_MONTHS = [10, 11, 12];
-export const GESTATION_DAYS = 18;
+// الفقس المتوقع = تاريخ البيضة + 19 يوماً (إضافة/تعديل)، و + 18 يوماً عند النسخ
+// (النسخ يُستعمل غالباً للبيضة الثانية في العش فتفقس قبل 18 يوماً من تاريخها).
+export const HATCH_DAYS = 19;
+export const HATCH_DAYS_COPY = 18;
+export const GESTATION_DAYS = HATCH_DAYS; // للتوافق مع الاسم القديم
 
 export function normalizeDigits(s) {
   if (!s) return s;
@@ -175,11 +179,43 @@ export function courseStatus(startStr, endStr, today = new Date()) {
   return { text: `متبقي ${countPhrase(d + 1, "يوم")}`, cls: d <= 7 ? "soon" : "ok" };
 }
 
-export function expectedHatchDate(eggDateStr) {
+export function expectedHatchDate(eggDateStr, days = HATCH_DAYS) {
   const d = parseISO(eggDateStr);
   if (!d) return null;
-  d.setDate(d.getDate() + GESTATION_DAYS);
+  d.setDate(d.getDate() + days);
   return toISO(d);
+}
+
+/** الأيام المتبقية للفقس (> 0) أو null إن لم يعد التاريخ مستقبلياً (يوم الفقس نفسه = null). */
+export function hatchCountdown(hatchStr, today = new Date()) {
+  const d = daysUntil(hatchStr, today);
+  return d !== null && d > 0 ? d : null;
+}
+
+/**
+ * عمر الطير بالأيام منذ الفقس، ويُرجع null بعد إكماله شهراً كاملاً
+ * (أو قبل الفقس / عند تاريخ غير صالح). مثال: فقس 21-11 يظهر حتى 20-12 ويختفي في 21-12.
+ */
+export function birdAgeDays(hatchStr, today = new Date()) {
+  const d = daysUntil(hatchStr, today);
+  if (d === null || d > 0) return null;
+  const monthEnd = addDurationToDate(hatchStr, 1, "شهر");
+  if (!monthEnd || daysUntil(monthEnd, today) <= 0) return null;
+  return 0 - d;
+}
+
+export function ageText(days) {
+  return days === 0 ? "فقس اليوم" : `العمر: ${countPhrase(days, "يوم")}`;
+}
+
+// ---------- سنة الحجل ----------
+/** سنة من 4 أرقام (1900–2200) أو null. تقبل الأرقام العربية. */
+export function parseRingYear(s) {
+  if (s === null || s === undefined) return null;
+  const t = normalizeDigits(String(s)).trim();
+  if (!/^\d{4}$/.test(t)) return null;
+  const y = parseInt(t, 10);
+  return y >= 1900 && y <= 2200 ? y : null;
 }
 
 // ---------- ألوان الحجل ----------
@@ -237,11 +273,65 @@ export function ringColorForAncestorRing(ringValue) {
   return y === null ? null : fciRingColorForYear(y);
 }
 
-export function formatRingDisplay(ringNumber, hatchDate) {
+/**
+ * سنة الحجل المعروضة: السنة المُدخلة يدوياً إن وُجدت، وإلا من تاريخ الفقس
+ * مع إزاحة آخر 3 أشهر (تشرين الثاني 2023 => 2024). يرجع null إن لم توجد.
+ */
+export function ringYearFor(ringYear, hatchDate) {
+  const manual = parseRingYear(ringYear);
+  if (manual !== null) return manual;
+  const d = parseISO(hatchDate);
+  return d ? effectiveRingYear(d.getFullYear(), d.getMonth() + 1) : null;
+}
+
+/** لون الحجل المتوقع: حسب السنة المُدخلة إن وُجدت وإلا حسب تاريخ الفقس؛ null إن لم يوجد أيّ منهما. */
+export function ringColorForPigeon(ringYear, hatchDate) {
+  const y = parseRingYear(ringYear);
+  if (y !== null) return fciRingColorForYear(y);
+  return ringColorForHatchDate(hatchDate);
+}
+
+export function formatRingDisplay(ringNumber, hatchDate, ringYear = "") {
   const ring = String(ringNumber || "").trim();
   if (!ring) return "";
-  const d = parseISO(hatchDate);
-  return d ? `${ring}-${d.getFullYear()}` : ring;
+  const y = ringYearFor(ringYear, hatchDate);
+  return y !== null ? `${ring}-${y}` : ring;
+}
+
+/** لون حجل الجد/الأب تلقائياً: من السنة المُدخلة، وإلا من سنة داخل نص الحجل نفسه؛ null إن لم يوجد. */
+export function ancestorAutoColor(ringValue, yearValue) {
+  const y = parseRingYear(yearValue);
+  if (y !== null) return fciRingColorForYear(y);
+  return ringColorForAncestorRing(ringValue);
+}
+
+// ---------- الأجداد وأجداد الأجداد ----------
+// لكل خانة نسب ثلاث قيم: رقم الحجل (المفتاح نفسه)، <المفتاح>_year، <المفتاح>_color
+export const ANCESTOR_SLOTS = [
+  ["father_ring", "رقم حجل الأب"],
+  ["mother_ring", "رقم حجل الأم"],
+  ["p_paternal_gfather", "جد الطير (من الأب - Paternal G-Father)"],
+  ["p_paternal_gmother", "جدة الطير (من الأب - Paternal G-Mother)"],
+  ["m_maternal_gfather", "جد الطير (من الأم - Maternal G-Father)"],
+  ["m_maternal_gmother", "جدة الطير (من الأم - Maternal G-Mother)"],
+];
+
+// الجيل الرابع (أبوا الأجداد) يُدخَل بعد الضغط على زر «+»
+export const GG_SLOTS = [
+  ["gg_pgf_f", "والد جد الطير (من الأب)"],
+  ["gg_pgf_m", "والدة جد الطير (من الأب)"],
+  ["gg_pgm_f", "والد جدة الطير (من الأب)"],
+  ["gg_pgm_m", "والدة جدة الطير (من الأب)"],
+  ["gg_mgf_f", "والد جد الطير (من الأم)"],
+  ["gg_mgf_m", "والدة جد الطير (من الأم)"],
+  ["gg_mgm_f", "والد جدة الطير (من الأم)"],
+  ["gg_mgm_m", "والدة جدة الطير (من الأم)"],
+];
+export const GG_KEYS = GG_SLOTS.map(([k]) => k);
+export const ALL_ANCESTOR_KEYS = [...ANCESTOR_SLOTS.map(([k]) => k), ...GG_KEYS];
+
+export function hasGreatGrandparents(p) {
+  return GG_KEYS.some((k) => String((p && p[k]) || "").trim());
 }
 
 // ---------- CSV ----------
@@ -304,10 +394,13 @@ export const CSV_COL_MAP = {
   race_results: "race_results",
   "اسم المربي / اللوفت": "loft_name", "اسم المربي": "loft_name",
   loft_name: "loft_name",
+  "سنة الحجل": "ring_year", "سنة الولادة": "ring_year", ring_year: "ring_year",
+  "سبب الفقد": "out_reason", out_reason: "out_reason",
+  "تاريخ الفقد": "out_date", out_date: "out_date",
 };
 
 export const PIGEON_KEYS = [
-  "ring_number", "ring_color", "name", "gender", "color", "strain",
+  "ring_number", "ring_year", "ring_color", "name", "gender", "color", "strain",
   "egg_date", "hatch_date", "father_ring", "mother_ring",
   "p_paternal_gfather", "p_paternal_gmother",
   "m_maternal_gfather", "m_maternal_gmother", "notes",
@@ -318,12 +411,14 @@ export const CSV_EXPORT_HEADER = [
   "ID", "رقم الحجل", "لون الحجل", "الاسم", "الجنس", "لون الريش", "السلالة",
   "تاريخ البيضة", "تاريخ الفقس", "الأب", "الأم", "الملاحظات",
   "رقم العش / القفص", "نتيجة السباق / الإنجازات", "اسم المربي / اللوفت",
+  "سنة الحجل", "سبب الفقد", "تاريخ الفقد",
 ];
 
 export const CSV_EXPORT_KEYS = [
   "id", "ring_number", "ring_color", "name", "gender", "color", "strain",
   "egg_date", "hatch_date", "father_ring", "mother_ring", "notes",
   "nest_box", "race_results", "loft_name",
+  "ring_year", "out_reason", "out_date",
 ];
 
 /** يحوّل صفوف CSV إلى سجلات. يرجع {parsed, errors, fatal}. */
@@ -342,27 +437,36 @@ export function csvRowsToPigeons(allRows) {
   allRows.slice(1).forEach((row, i) => {
     const line = i + 2;
     if (!row.some((c) => String(c).trim())) return;
-    const item = Object.fromEntries(PIGEON_KEYS.map((k) => [k, ""]));
+    const item = Object.fromEntries(
+      [...PIGEON_KEYS, "out_reason", "out_date"].map((k) => [k, ""]));
     header.forEach((h, ci) => {
       const field = CSV_COL_MAP[h];
       if (field && ci < row.length) {
         item[field] = cleanText(normalizeDigits(row[ci])) || "";
       }
     });
+    if (item.ring_year && parseRingYear(item.ring_year) === null) {
+      errors.push(`صف ${line}: سنة الحجل غير صحيحة (4 أرقام) — تم تخطيه`);
+      return;
+    }
     if (!item.ring_color) {
       item.ring_color =
-        ringColorForHatchDate(item.hatch_date) || fciRingColorForDate();
+        ringColorForPigeon(item.ring_year, item.hatch_date) || fciRingColorForDate();
     }
-    if (["egg_date", "hatch_date"].some((k) => item[k] && !validateDate(item[k]))) {
+    if (["egg_date", "hatch_date", "out_date"].some((k) => item[k] && !validateDate(item[k]))) {
       errors.push(`صف ${line}: تاريخ غير صحيح — تم تخطيه`);
       return;
     }
     item.egg_date = normalizeDate(item.egg_date);
     item.hatch_date = normalizeDate(item.hatch_date);
+    item.out_date = normalizeDate(item.out_date);
     if (!item.ring_number && !item.name) {
       errors.push(`صف ${line}: لا رقم حجل ولا اسم — تم تخطيه`);
       return;
     }
+    // وجود سبب/تاريخ فقد يعني أن الطير ضمن «الطيور الخارجة»
+    if (item.out_reason || item.out_date) item.out = true;
+    else { delete item.out_reason; delete item.out_date; }
     parsed.push(item);
   });
   return { parsed, errors, fatal: null };

@@ -1,7 +1,7 @@
 import * as U from "./utils.js";
 import * as DB from "./db.js";
 import { saveAndShare, safeFilename } from "./native.js";
-import { buildCertificatesPdf, ancestorRingHtml } from "./certificate.js";
+import { buildCertificatesPdf, ancestorHtml } from "./certificate.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = U.escapeHtml;
@@ -56,7 +56,12 @@ const state = {
   pairings: [],
   selT: new Set(), // تحديد العلاجات
   selP: new Set(), // تحديد مقترحات الاقتران
+  selO: new Set(), // تحديد الطيور الخارجة
 };
+
+const isOut = (p) => !!p.out;
+const activePigeons = () => state.all.filter((p) => !isOut(p));
+const todayISO = () => U.toISO(new Date());
 
 /* =====================================================================
    أدوات الواجهة
@@ -132,13 +137,15 @@ async function loadPigeons() {
   state.all = await DB.getPigeons();
   state.photoIds = new Set(await DB.getPhotoIds());
   state.selected.clear();
+  state.selO.clear();
   renderPigeons();
+  renderOutgoing();
   renderPairings(); // أسماء الطيور تظهر بجانب أرقام الحجل في المقترحات
 }
 
 function filteredRows() {
   const f = state.filter;
-  let rows = state.all;
+  let rows = activePigeons();
   if (f && f.type === "basic" && f.field === "__all__") {
     // الطائر نفسه، أو أبوه/أمه/أجداده، أو اسم الطائر المرتبط برقم الحجل
     const kw = U.normalizeDigits(f.keyword).toLowerCase();
@@ -182,26 +189,29 @@ function renderPigeons() {
   const list = $("#pigeonList");
   $("#countLine").textContent =
     `عدد الطيور: ${rows.length}` +
-    (rows.length !== state.all.length ? ` من ${state.all.length}` : "");
+    (rows.length !== activePigeons().length ? ` من ${activePigeons().length}` : "");
 
   if (!rows.length) {
     list.innerHTML = `<div class="empty">${
-      state.all.length ? "لا توجد نتائج مطابقة." : "لا توجد طيور بعد. اضغط ＋ لإضافة أول طير."
+      activePigeons().length ? "لا توجد نتائج مطابقة." : "لا توجد طيور بعد. اضغط ＋ لإضافة أول طير."
     }</div>`;
   } else {
     list.innerHTML = rows.map((p) => {
       const hex = U.ringColorHex(p.ring_color);
       const sel = state.selected.has(p.id) ? " selected" : "";
+      // قبل يوم الفقس: عبارة (باذن الله) + عدّاد تنازلي + لون مغاير للبطاقة؛ تختفي كلها يوم الفقس
+      const cd = U.hatchCountdown(p.hatch_date);
+      const age = U.birdAgeDays(p.hatch_date);
       const dates = [
         p.egg_date ? `🥚 ${bd(p.egg_date)}` : "",
-        p.hatch_date ? `🐣 ${bd(p.hatch_date)}` : "",
+        p.hatch_date ? `🐣 ${bd(p.hatch_date)}${cd !== null ? " (باذن الله)" : ""}` : "",
       ].filter(Boolean).join("  ");
       const meta = [p.gender, p.color, p.strain].filter(Boolean).map(esc).join(" • ");
       const parents = [
         p.father_ring ? `الأب: ${bd(p.father_ring)}` : "",
         p.mother_ring ? `الأم: ${bd(p.mother_ring)}` : "",
       ].filter(Boolean).join("   ");
-      return `<article class="card${sel}" data-id="${p.id}">
+      return `<article class="card${cd !== null ? " incubating" : ""}${sel}" data-id="${p.id}">
         <span class="box"></span>
         <span class="swatch" style="background:${hex}"></span>
         <div class="info">
@@ -209,6 +219,8 @@ function renderPigeons() {
             <span class="nm">${esc(p.name || "")}</span></div>
           ${meta ? `<div class="m">${meta}</div>` : ""}
           ${dates ? `<div class="m">${dates}</div>` : ""}
+          ${cd !== null ? `<div class="m cd">⏳ متبقي ${esc(U.countPhrase(cd, "يوم"))} للفقس</div>` : ""}
+          ${age !== null ? `<div class="m age">🕒 ${esc(U.ageText(age))}</div>` : ""}
           ${parents ? `<div class="m">${parents}</div>` : ""}
           ${p.notes ? `<div class="m">📝 ${esc(p.notes)}</div>` : ""}
         </div>
@@ -231,7 +243,9 @@ function updateFilterBanner() {
 }
 
 const SELBARS = {
-  pigeons: [["edit", "✏️ تعديل"], ["copy", "📋 نسخ"], ["tree", "🌳 النسب"],
+  pigeons: [["edit", "✏️ تعديل"], ["copy", "📋 نسخ"], ["move", "🚪 نقل"], ["tree", "🌳 النسب"],
+    ["cert", "🖨️ شهادة"], ["del", "🗑️ حذف", "danger"]],
+  outgoing: [["edit", "✏️ تعديل"], ["back", "↩️ إرجاع للسجل"], ["tree", "🌳 النسب"],
     ["cert", "🖨️ شهادة"], ["del", "🗑️ حذف", "danger"]],
   treatments: [["edit", "✏️ تعديل"], ["copy", "📋 نسخ"], ["del", "🗑️ حذف", "danger"]],
   pairings: [["edit", "✏️ تعديل"], ["copy", "📋 نسخ"], ["del", "🗑️ حذف", "danger"]],
@@ -239,7 +253,8 @@ const SELBARS = {
 
 const currentSel = () =>
   state.tab === "pigeons" ? state.selected
-    : state.tab === "treatments" ? state.selT : state.selP;
+    : state.tab === "treatments" ? state.selT
+      : state.tab === "outgoing" ? state.selO : state.selP;
 
 function updateSelUI() {
   const n = currentSel().size;
@@ -250,7 +265,7 @@ function updateSelUI() {
       SELBARS[state.tab].map(([act, label, cls]) =>
         `<button data-act="${act}"${cls ? ` class="${cls}"` : ""}>${label}</button>`).join("");
   }
-  $("#fab").hidden = n > 0;
+  $("#fab").hidden = n > 0 || state.tab === "outgoing";
 }
 
 function toggleSelect(id) {
@@ -275,17 +290,28 @@ const FORM_FIELDS = [
   ["السلالة", "strain", "text"],
   ["تاريخ وضع البيضة", "egg_date", "date"],
   ["تاريخ الفقس", "hatch_date", "date"],
-  ["رقم حجل الأب", "father_ring", "text"],
-  ["رقم حجل الأم", "mother_ring", "text"],
-  ["جد الطير (من الأب - Paternal G-Father)", "p_paternal_gfather", "text"],
-  ["جدة الطير (من الأب - Paternal G-Mother)", "p_paternal_gmother", "text"],
-  ["جد الطير (من الأم - Maternal G-Father)", "m_maternal_gfather", "text"],
-  ["جدة الطير (من الأم - Maternal G-Mother)", "m_maternal_gmother", "text"],
+  ["رقم حجل الأب", "father_ring", "anc"],
+  ["رقم حجل الأم", "mother_ring", "anc"],
+  ["جد الطير (من الأب - Paternal G-Father)", "p_paternal_gfather", "anc"],
+  ["جدة الطير (من الأب - Paternal G-Mother)", "p_paternal_gmother", "anc"],
+  ["جد الطير (من الأم - Maternal G-Father)", "m_maternal_gfather", "anc"],
+  ["جدة الطير (من الأم - Maternal G-Mother)", "m_maternal_gmother", "anc"],
   ["ملاحظات خاصة بالطير", "notes", "area"],
   ["رقم العش / القفص", "nest_box", "text"],
   ["نتيجة السباق / الإنجازات", "race_results", "text"],
   ["اسم المربي / اللوفت", "loft_name", "text"],
 ];
+
+const OUT_REASONS = ["إهداء", "بيع", "موت", "ضياع", "تبديل", "أخرى"];
+
+/** صف خانات النسب الثلاث: الرقم (يمين) | السنة (وسط) | لون الحجل (يسار). */
+const ancRowHtml = (key, label, val) =>
+  `<label class="lbl">${label} <span class="sub">| السنة | لون الحجل</span></label>
+   <div class="pair-row">
+     <input class="f-ring" name="${key}" value="${val(key)}" placeholder="رقم الحجل">
+     <input class="f-year" name="${key}_year" value="${val(key + "_year")}" inputmode="numeric" maxlength="4" placeholder="السنة">
+     <button type="button" class="color-btn anc-color" data-key="${key}" aria-label="لون الحجل"><span class="sw"></span></button>
+   </div>`;
 
 /** تصغير الصورة (أقصى بعد 1200px) وتحويلها إلى JPEG لتقليل حجم التخزين. */
 async function resizeImage(file, maxDim = 1200, quality = 0.85) {
@@ -314,9 +340,10 @@ async function resizeImage(file, maxDim = 1200, quality = 0.85) {
     cv.toBlob((b) => (b ? res(b) : rej(new Error("toBlob failed"))), "image/jpeg", quality));
 }
 
-function openColorPicker(current, onPick) {
+function openColorPicker(current, onPick, allowAuto = false) {
   const body = document.createElement("div");
   body.innerHTML =
+    (allowAuto ? `<button type="button" class="btn small" id="palAuto" style="margin-bottom:8px">↩ تلقائي (من السنة)</button>` : "") +
     `<input type="search" id="palSearch" placeholder="🔍 بحث عن لون" style="width:100%">` +
     `<div class="palette-grid" id="palGrid"></div>`;
   const sh = openSheet("اختيار لون الحجل", body);
@@ -330,6 +357,8 @@ function openColorPicker(current, onPick) {
   };
   render();
   $("#palSearch", body).oninput = (e) => render(e.target.value);
+  const autoBtn = $("#palAuto", body);
+  if (autoBtn) autoBtn.onclick = () => { onPick(null); sh.close(); };
   grid.onclick = (e) => {
     const b = e.target.closest(".chip");
     if (!b) return;
@@ -358,9 +387,10 @@ async function openPigeonForm(mode, pid = null) {
   let hatchManual = false;
   let ringColorManual = false;
   if (mode !== "add") {
-    const exp = U.ringColorForHatchDate(rec.hatch_date);
+    const exp = U.ringColorForPigeon(rec.ring_year, rec.hatch_date);
     if (exp && ringColor !== exp) ringColorManual = true;
   }
+  const outEdit = mode === "edit" && !!rec.out; // خانات الفقد تظهر فقط لطير في «الطيور الخارجة»
 
   const form = document.createElement("form");
   form.className = "form";
@@ -372,19 +402,34 @@ async function openPigeonForm(mode, pid = null) {
     else if (type === "gender")
       input = `<input name="${key}" list="genderList" value="${val(key)}">` +
         `<datalist id="genderList"><option value="ذكر"><option value="أنثى"></datalist>`;
+    else if (type === "anc") return ancRowHtml(key, label, val);
     else input = `<input name="${key}" value="${val(key)}">`;
     return `<label class="lbl">${label}</label>${input}`;
   }).join("");
+  const ggHtml = U.GG_SLOTS.map(([k, label]) => ancRowHtml(k, label, val)).join("");
+  const outHtml = outEdit ? `
+    <label class="lbl">سبب الفقد</label>
+    <input name="out_reason" list="outReasonList" value="${val("out_reason")}">
+    <datalist id="outReasonList">${OUT_REASONS.map((r) => `<option value="${r}">`).join("")}</datalist>
+    <label class="lbl">تاريخ الفقد</label>
+    <input type="date" name="out_date" value="${val("out_date")}">` : "";
 
   form.innerHTML = `
-    <label class="lbl">رقم الحجل</label>
-    <input name="ring_number" value="${val("ring_number")}">
+    <label class="lbl">رقم الحجل <span class="sub">| سنة الولادة (اختياري)</span></label>
+    <div class="pair-row">
+      <input class="f-ring" name="ring_number" value="${val("ring_number")}" placeholder="رقم الحجل">
+      <input class="f-year" name="ring_year" value="${val("ring_year")}" inputmode="numeric" maxlength="4" placeholder="سنة الولادة">
+    </div>
+    <div class="hint">سنة الولادة (4 أرقام فقط) تحدّد لون الحجل إن وُجدت، وإلا يُحسب اللون من تاريخ الفقس.</div>
     <div class="ring-row">
       <span>لون الحجل:</span>
       <button type="button" class="color-btn" id="ringBtn"><span class="sw"></span><span class="nm"></span><span>▼</span></button>
       <button type="button" class="btn small" id="ringReset" title="إعادة اللون التلقائي">🔄</button>
     </div>
     ${fieldHtml}
+    <button type="button" class="btn teal expand-btn" id="ggToggle"></button>
+    <div class="gg-box" id="ggBox" hidden>${ggHtml}</div>
+    ${outHtml}
     <label class="lbl">صورة الحمامة (اختياري)</label>
     <div class="photo-prev" id="photoPrev"></div>
     <div class="ring-row">
@@ -417,9 +462,10 @@ async function openPigeonForm(mode, pid = null) {
   };
   const updateRingFromHatch = () => {
     if (ringColorManual) return;
-    const c = U.ringColorForHatchDate(f("hatch_date").value);
+    const c = U.ringColorForPigeon(f("ring_year").value, f("hatch_date").value);
     if (c) setRingColor(c, false);
   };
+  f("ring_year").addEventListener("input", updateRingFromHatch);
   paintRing();
   $("#ringBtn", form).onclick = () =>
     openColorPicker(ringColor, (n) => setRingColor(n, true));
@@ -434,7 +480,7 @@ async function openPigeonForm(mode, pid = null) {
   let lastEgg = f("egg_date").value.trim();
   const autoHatch = () => {
     const egg = f("egg_date").value.trim();
-    const exp = U.expectedHatchDate(egg);
+    const exp = U.expectedHatchDate(egg, mode === "copy" ? U.HATCH_DAYS_COPY : U.HATCH_DAYS);
     const changed = egg !== lastEgg;
     if (changed) {
       lastEgg = egg;
@@ -450,6 +496,39 @@ async function openPigeonForm(mode, pid = null) {
   const onHatch = () => { hatchManual = true; updateRingFromHatch(); };
   f("hatch_date").addEventListener("input", onHatch);
   f("hatch_date").addEventListener("change", onHatch);
+
+  // ---- خانات النسب: رقم | سنة | لون الحجل (+ توسيع الشجرة) ----
+  const anc = {}; // key -> { color, manual }
+  U.ALL_ANCESTOR_KEYS.forEach((key) => {
+    const auto = () => U.ancestorAutoColor(f(key).value, f(key + "_year").value);
+    const stored = mode !== "add" ? (rec[key + "_color"] || "") : "";
+    const a = anc[key] = { color: stored || auto() || "", manual: false };
+    if (stored && stored !== auto()) a.manual = true;
+    const btn = $(`.anc-color[data-key="${key}"]`, form);
+    const paint = () => {
+      const sw = $(".sw", btn);
+      sw.classList.toggle("empty", !a.color);
+      sw.style.background = a.color ? U.ringColorHex(a.color) : "";
+      btn.title = a.color || "بدون لون";
+    };
+    const refresh = () => { if (!a.manual) { a.color = auto() || ""; paint(); } };
+    f(key).addEventListener("input", refresh);
+    f(key + "_year").addEventListener("input", refresh);
+    btn.onclick = () => openColorPicker(a.color, (n) => {
+      if (n === null) { a.manual = false; a.color = auto() || ""; }
+      else { a.manual = true; a.color = n; }
+      paint();
+    }, true);
+    paint();
+  });
+  const ggBox = $("#ggBox", form), ggBtn = $("#ggToggle", form);
+  const paintGg = () => {
+    ggBtn.textContent = ggBox.hidden
+      ? "＋ توسيع شجرة الأجداد (والدا كل جد وجدة)" : "－ طيّ شجرة الأجداد الموسّعة";
+  };
+  ggBox.hidden = !U.hasGreatGrandparents(rec);
+  paintGg();
+  ggBtn.onclick = () => { ggBox.hidden = !ggBox.hidden; paintGg(); };
 
   // ---- الصورة ----
   const prev = $("#photoPrev", form);
@@ -486,14 +565,39 @@ async function openPigeonForm(mode, pid = null) {
     }
     data.egg_date = U.normalizeDate(data.egg_date);
     data.hatch_date = U.normalizeDate(data.hatch_date);
+    if (data.ring_year && U.parseRingYear(data.ring_year) === null) {
+      alert("سنة الولادة يجب أن تكون 4 أرقام فقط (مثال: 2026).");
+      return;
+    }
     if (!Object.values(data).some(Boolean) && !photoBlob) {
       alert("أدخل بياناً واحداً على الأقل قبل الحفظ.");
       return;
     }
     data.ring_color = ringColor;
+    // سنة ولون كل خانة نسب (الجيل الرابع يُحفظ فارغاً إن لم يُستعمل)
+    for (const key of U.ALL_ANCESTOR_KEYS) {
+      const ringV = U.cleanText(U.normalizeDigits(f(key).value)) || "";
+      const yearV = U.cleanText(U.normalizeDigits(f(key + "_year").value)) || "";
+      if (yearV && U.parseRingYear(yearV) === null) {
+        alert("سنة الحجل في خانات النسب يجب أن تكون 4 أرقام فقط.");
+        return;
+      }
+      data[key] = ringV;
+      data[key + "_year"] = yearV;
+      data[key + "_color"] = anc[key].color;
+    }
+    if (outEdit) {
+      data.out_reason = U.cleanText(f("out_reason").value) || "";
+      data.out_date = U.normalizeDate(U.cleanText(U.normalizeDigits(f("out_date").value)) || "");
+      if (data.out_date && !U.validateDate(data.out_date)) {
+        alert("تاريخ الفقد غير صحيح."); return;
+      }
+    }
     try {
       if (mode === "edit") {
-        await DB.updatePigeon(pid, data);
+        // نحتفظ بأي حقول أخرى في السجل (مثل علامة «طير خارج»)
+        const { id: _id, ...base } = rec;
+        await DB.updatePigeon(pid, { ...base, ...data });
         if (photoChanged) await DB.setPhoto(pid, photoBlob);
       } else {
         const id = await DB.addPigeon(data);
@@ -577,31 +681,45 @@ async function showPedigree(pid) {
   const blob = await DB.getPhoto(pid);
   const url = blob ? URL.createObjectURL(blob) : null;
 
-  const ringDisplay = U.formatRingDisplay(p.ring_number, p.hatch_date) || "بدون حجل بعد";
+  const ringDisplay = U.formatRingDisplay(p.ring_number, p.hatch_date, p.ring_year) || "بدون حجل بعد";
   const hex = U.ringColorHex(p.ring_color || "");
-  const box = (title, ring, rows, fb = "---") =>
-    `<div class="tbox" style="grid-column:1;grid-row:${rows}"><h4>${title}</h4>${ancestorRingHtml(ring, fb)}</div>`;
-  const parent = (title, ring, rows) =>
-    `<div class="tbox" style="grid-column:2;grid-row:${rows}"><h4>${title}</h4>` +
-    `<div style="font-weight:700;margin-top:6px">${ancestorRingHtml(ring, "غير متوفر")}</div></div>`;
+  let expanded = U.hasGreatGrandparents(p);
 
   const body = document.createElement("div");
-  body.innerHTML = `<div class="tree">
-    ${box("جد الطير (من الأب - P.G-Father)", p.p_paternal_gfather, "1 / span 2")}
-    ${box("جدة الطير (من الأب - P.G-Mother)", p.p_paternal_gmother, "3 / span 2")}
-    ${box("جد الطير (من الأم - M.G-Father)", p.m_maternal_gfather, "5 / span 2")}
-    ${box("جدة الطير (من الأم - M.G-Mother)", p.m_maternal_gmother, "7 / span 2")}
-    ${parent("الأب (Father)", p.father_ring, "1 / span 4")}
-    ${parent("الأم (Mother)", p.mother_ring, "5 / span 4")}
-    <div class="tbox cur">
-      <div class="tree-photo">${url ? `<img src="${url}" alt="">` : "لا توجد صورة"}</div>
-      <div class="tree-ring" style="background:${hex};color:${U.contrastFg(hex)}">${esc(ringDisplay)}</div>
-      <p><b>الاسم:</b> ${esc(p.name || "-")}</p>
-      <p><b>الجنس:</b> ${esc(p.gender || "-")} | <b>لون الريش:</b> ${esc(p.color || "-")}</p>
-      <p><b>السلالة:</b> ${esc(p.strain || "-")}</p>
-      <p><b>تاريخ الفقس:</b> ${bd(p.hatch_date || "-")}</p>
-      <p><b>ملاحظات:</b> ${esc(p.notes || "-")}</p>
-    </div></div>`;
+  const draw = () => {
+    // الشجرة الموسّعة تضيف عموداً رابعاً (والدا كل جد/جدة) في أقصى اليمين
+    const off = expanded ? 1 : 0;
+    const box = (title, key, rows, col, fb = "---") =>
+      `<div class="tbox" style="grid-column:${col};grid-row:${rows}"><h4>${title}</h4>${ancestorHtml(p, key, fb)}</div>`;
+    const parent = (title, key, rows) =>
+      `<div class="tbox" style="grid-column:${2 + off};grid-row:${rows}"><h4>${title}</h4>` +
+      `<div style="font-weight:700;margin-top:6px">${ancestorHtml(p, key, "غير متوفر")}</div></div>`;
+    const gp = (title, key, rows) => box(title, key, rows, 1 + off);
+    const ggBoxes = expanded
+      ? U.GG_SLOTS.map(([k, label], i) => box(label, k, `${i + 1} / span 1`, 1)).join("") : "";
+    body.innerHTML = `
+      <div class="tree-tools"><button type="button" class="btn small teal" id="treeExpand">${
+        expanded ? "－ طيّ الشجرة" : "＋ توسيع الشجرة"}</button></div>
+      <div class="tree-wrap"><div class="tree${expanded ? " x4" : ""}">
+      ${ggBoxes}
+      ${gp("جد الطير (من الأب - P.G-Father)", "p_paternal_gfather", "1 / span 2")}
+      ${gp("جدة الطير (من الأب - P.G-Mother)", "p_paternal_gmother", "3 / span 2")}
+      ${gp("جد الطير (من الأم - M.G-Father)", "m_maternal_gfather", "5 / span 2")}
+      ${gp("جدة الطير (من الأم - M.G-Mother)", "m_maternal_gmother", "7 / span 2")}
+      ${parent("الأب (Father)", "father_ring", "1 / span 4")}
+      ${parent("الأم (Mother)", "mother_ring", "5 / span 4")}
+      <div class="tbox cur">
+        <div class="tree-photo">${url ? `<img src="${url}" alt="">` : "لا توجد صورة"}</div>
+        <div class="tree-ring" style="background:${hex};color:${U.contrastFg(hex)}">${esc(ringDisplay)}</div>
+        <p><b>الاسم:</b> ${esc(p.name || "-")}</p>
+        <p><b>الجنس:</b> ${esc(p.gender || "-")} | <b>لون الريش:</b> ${esc(p.color || "-")}</p>
+        <p><b>السلالة:</b> ${esc(p.strain || "-")}</p>
+        <p><b>تاريخ الفقس:</b> ${bd(p.hatch_date || "-")}</p>
+        <p><b>ملاحظات:</b> ${esc(p.notes || "-")}</p>
+      </div></div></div>`;
+    $("#treeExpand", body).onclick = () => { expanded = !expanded; draw(); };
+  };
+  draw();
   openSheet(`شجرة النسب - ${p.ring_number || p.name || ""}`, body, {
     onClose: () => { if (url) URL.revokeObjectURL(url); },
   });
@@ -619,8 +737,7 @@ function blobToDataUri(blob) {
   });
 }
 
-async function printCertificates() {
-  const ids = orderedSelectedIds();
+async function printCertificates(ids = orderedSelectedIds()) {
   if (!ids.length) { alert("يرجى تحديد طير واحد على الأقل لطباعة شهادة النسب!"); return; }
   const b = busy("جارٍ إنشاء الشهادة…");
   try {
@@ -636,7 +753,7 @@ async function printCertificates() {
     const { base64, count } = await buildCertificatesPdf(
       items, (i, n) => b.set(`جارٍ إنشاء الشهادة ${i} من ${n}…`));
     const filename = count === 1
-      ? safeFilename(`Certificate_${U.formatRingDisplay(items[0].p.ring_number, items[0].p.hatch_date) || "بدون_حجل"}.pdf`)
+      ? safeFilename(`Certificate_${U.formatRingDisplay(items[0].p.ring_number, items[0].p.hatch_date, items[0].p.ring_year) || "بدون_حجل"}.pdf`)
       : `Certificates_${count}_pigeons_${stamp()}.pdf`;
     b.done();
     await saveAndShare({
@@ -774,6 +891,57 @@ async function exportSimple({ rows, header, keys, filename, title, emptyMsg }) {
       mime: "text/csv;charset=utf-8", bom: true, title,
     });
   } catch (err) { alert("فشل التصدير: " + err); }
+}
+
+/* =====================================================================
+   الطيور الخارجة (مباعة / مهداة / ميتة / مفقودة ...)
+   ===================================================================== */
+function outgoingRows() {
+  const kw = U.normalizeDigits($("#outSearch").value.trim()).toLowerCase();
+  return state.all.filter(isOut)
+    .filter((p) => !kw || [p.ring_number, p.ring_year, p.name, p.gender, p.color, p.out_reason,
+      p.out_date, p.notes].some((v) => String(v ?? "").toLowerCase().includes(kw)))
+    .sort((a, b) => {
+      const da = a.out_date || "", db = b.out_date || "";
+      return da === db ? b.id - a.id : da < db ? 1 : -1; // الأحدث خروجاً أولاً
+    });
+}
+
+const orderedSelectedOut = () =>
+  outgoingRows().map((p) => p.id).filter((id) => state.selO.has(id));
+
+function renderOutgoing() {
+  const rows = outgoingRows();
+  const total = state.all.filter(isOut).length;
+  $("#outCount").textContent =
+    `عدد الطيور الخارجة: ${rows.length}` + (rows.length !== total ? ` من ${total}` : "");
+  const list = $("#outList");
+  if (!rows.length) {
+    list.innerHTML = `<div class="empty">${
+      total ? "لا توجد نتائج مطابقة."
+        : "لا توجد طيور خارجة. حدّد طيراً في «سجل الطيور» واضغط 🚪 نقل."}</div>`;
+  } else {
+    list.innerHTML = rows.map((p) => {
+      const hex = U.ringColorHex(p.ring_color);
+      const sel = state.selO.has(p.id) ? " selected" : "";
+      const meta = [p.gender, p.color, p.strain].filter(Boolean).map(esc).join(" • ");
+      const outLine = [p.out_reason ? `السبب: ${esc(p.out_reason)}` : "السبب: غير محدد",
+        p.out_date ? `التاريخ: ${bd(p.out_date)}` : ""].filter(Boolean).join("  •  ");
+      return `<article class="card${sel}" data-id="${p.id}">
+        <span class="box"></span>
+        <span class="swatch" style="background:${hex}"></span>
+        <div class="info">
+          <div class="l1"><b>${bd(p.ring_number || "[بدون حجل]")}</b>
+            <span class="nm">${esc(p.name || "")}</span></div>
+          ${meta ? `<div class="m">${meta}</div>` : ""}
+          <div class="m out-info">🚪 ${outLine}</div>
+          ${p.notes ? `<div class="m">📝 ${esc(p.notes)}</div>` : ""}
+        </div>
+        ${state.photoIds.has(p.id) ? '<span class="cam">📷</span>' : ""}
+      </article>`;
+    }).join("");
+  }
+  updateSelUI();
 }
 
 /* =====================================================================
@@ -1045,6 +1213,7 @@ function setTab(tab) {
   $("#tab-pigeons").hidden = tab !== "pigeons";
   $("#tab-treatments").hidden = tab !== "treatments";
   $("#tab-pairings").hidden = tab !== "pairings";
+  $("#tab-outgoing").hidden = tab !== "outgoing";
   document.querySelectorAll(".tabbar button").forEach((b) =>
     b.classList.toggle("active", b.dataset.tab === tab));
   updateSelUI();
@@ -1083,7 +1252,7 @@ function init() {
   $("#fab").onclick = () => {
     if (state.tab === "pigeons") openPigeonForm("add");
     else if (state.tab === "treatments") openTreatmentForm();
-    else openPairingForm();
+    else if (state.tab === "pairings") openPairingForm();
   };
 
   // البحث البسيط
@@ -1170,15 +1339,27 @@ function init() {
         delMany: DB.deletePairings, reload: loadPairings,
       });
     }
-    const ids = orderedSelectedIds();
+    const outTab = state.tab === "outgoing";
+    const ids = outTab ? orderedSelectedOut() : orderedSelectedIds();
     if (!ids.length) return;
     if (act === "edit") {
       if (ids.length > 1) { alert("يرجى تحديد طير واحد فقط للتعديل في نفس الوقت."); return; }
       openPigeonForm("edit", ids[0]);
     } else if (act === "copy") openPigeonForm("copy", ids[0]);
     else if (act === "tree") showPedigree(ids[0]);
-    else if (act === "cert") printCertificates();
-    else if (act === "del") {
+    else if (act === "cert") printCertificates(ids);
+    else if (act === "move") {
+      if (!confirm(`نقل ${ids.length} طير إلى تبويب «الطيور الخارجة»؟\n` +
+        "يمكنك هناك تحديد سبب الفقد وتعديل تاريخه، أو إرجاع الطير للسجل في أي وقت.")) return;
+      await DB.patchPigeons(ids, { out: true, out_date: todayISO(), out_reason: "" });
+      await loadPigeons();
+      toast(`تم نقل ${ids.length} طير إلى الطيور الخارجة`);
+    } else if (act === "back") {
+      if (!confirm(`إرجاع ${ids.length} طير إلى «سجل الطيور»؟`)) return;
+      await DB.patchPigeons(ids, { out: undefined, out_date: undefined, out_reason: undefined });
+      await loadPigeons();
+      toast(`تم إرجاع ${ids.length} طير إلى السجل`);
+    } else if (act === "del") {
       if (!confirm(`هل أنت متأكد من حذف الطيور المحددة (عددها: ${ids.length})؟`)) return;
       await DB.deletePigeons(ids);
       await loadPigeons();
@@ -1222,6 +1403,17 @@ function init() {
   $("#pairExport").onclick = exportPairingsCsv;
   $("#pairImport").onclick = importPairingsCsv;
 
+  // ---- الطيور الخارجة ----
+  bindSelectable("#outList", state.selO);
+  $("#outSearch").addEventListener("input", () => { state.selO.clear(); renderOutgoing(); });
+  $("#outClear").onclick = () => { $("#outSearch").value = ""; state.selO.clear(); renderOutgoing(); };
+  $("#outSelAll").onclick = () => {
+    const rows = outgoingRows();
+    if (state.selO.size === rows.length) state.selO.clear();
+    else rows.forEach((r) => state.selO.add(r.id));
+    renderOutgoing();
+  };
+
   // زر الرجوع في أندرويد
   const AppPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
   if (AppPlugin && AppPlugin.addListener) {
@@ -1231,6 +1423,7 @@ function init() {
         currentSel().clear();
         if (state.tab === "pigeons") renderPigeons();
         else if (state.tab === "treatments") renderTreatments();
+        else if (state.tab === "outgoing") renderOutgoing();
         else renderPairings();
       }
       else AppPlugin.exitApp();

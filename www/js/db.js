@@ -74,6 +74,21 @@ export const updatePigeon = (id, rec) =>
   run("pigeons", "readwrite", (t) =>
     req(t.objectStore("pigeons").put({ ...rec, id })));
 
+/** يدمج patch في سجلات الطيور المحددة؛ القيمة undefined تحذف الحقل (نقل/إرجاع الطيور الخارجة). */
+export const patchPigeons = (ids, patch) =>
+  run("pigeons", "readwrite", (t) => {
+    const s = t.objectStore("pigeons");
+    ids.forEach((id) => {
+      const g = s.get(id);
+      g.onsuccess = () => {
+        if (!g.result) return;
+        const rec = { ...g.result, ...patch };
+        Object.keys(patch).forEach((k) => { if (patch[k] === undefined) delete rec[k]; });
+        s.put(rec);
+      };
+    });
+  });
+
 export const deletePigeons = (ids) =>
   run(["pigeons", "photos"], "readwrite", (t) => {
     ids.forEach((id) => {
